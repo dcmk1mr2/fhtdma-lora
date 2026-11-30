@@ -28,12 +28,13 @@ if (-not $pio) {
     }
 }
 
-# Find the boards: CP210x USB-serial chips (USB ID 10C4:EA60) used by Heltec and LilyGO.
+# Find the boards: CP210x (10C4:EA60, Heltec, most LilyGO) or WCH CH9102/CH340
+# (1A86:55D4 / 1A86:7523, some T-Beam v1.2) USB-serial chips.
 if ($Ports.Count -eq 0) {
     $devices = & $pio device list --json-output | ConvertFrom-Json
-    $Ports = @($devices | Where-Object { $_.hwid -match "10C4:EA60" } | ForEach-Object { $_.port })
+    $Ports = @($devices | Where-Object { $_.hwid -match "10C4:EA60|1A86:55D4|1A86:7523" } | ForEach-Object { $_.port })
     if ($Ports.Count -eq 0) {
-        Write-Host "No CP210x boards found. Connected serial ports:" -ForegroundColor Yellow
+        Write-Host "No CP210x/CH9102 boards found. Connected serial ports:" -ForegroundColor Yellow
         $devices | ForEach-Object { Write-Host ("  {0}  {1}" -f $_.port, $_.description) }
         Write-Host "Run again with -Ports COMx,COMy to pick them yourself."
         exit 1

@@ -10,6 +10,7 @@
 #include "display.h"
 #include "gps.h"
 #include "net.h"
+#include "pmu.h"
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
@@ -34,6 +35,11 @@ void setup() {
   bool safe = digitalRead(0) == LOW;
   if (safe) Serial.print("SAFE MODE (PRG held): GPS and audio not started\r\n");
 
+  step("pmu");
+  pmu::begin();
+#if defined(BOARD_TBEAM)
+  Serial.printf("boot: pmu %s\r\n", pmu::name());
+#endif
   step("settings");
   settingsLoad();
   step("net");

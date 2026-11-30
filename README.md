@@ -14,6 +14,8 @@ https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
 ## Status
 
+**0.10.0:** LilyGO T-Beam support: `tbeam` (SX1276, the usual 915 MHz T-Beam) and `tbeam_sx1262` builds, with the built-in GPS and PPS on their default pins. The firmware switches on the T-Beam's power chip (AXP192 on v1.0/1.1, AXP2101 on v1.2) so the radio and GPS get power. `upload_all` also finds boards with WCH CH9102/CH340 USB chips.
+
 **0.9.0:** band setting with Part 97 amateur modes: `set band 915|33cm|70cm`, then `reboot`. 70cm hops over 10 channels, 433.1-434.9 MHz. On 33cm and 70cm the node refuses to transmit until `set mycall` holds your call sign, and it identifies by sending its call sign as plain ASCII (see Amateur bands below).
 
 **0.8.0:** each node has its own call sign: `set mycall KD2ABC-7` (1-8 characters, replaces `set name`, which still works). Received lines, messages, voice, `stats`, `status` and the OLED show the sender's call sign. In static mode a node sends its call every 10 frames (and inside test packets) so the others learn it; in managed mode it goes through JOIN and the directory as names did. The net call (`set call`) still seeds the hop sequence and must match on all nodes. Packets still carry the 1-byte ID, so 0.8.0 talks to 0.7.x (older nodes show as `id N`).
@@ -214,6 +216,25 @@ counters (packets, lost, encode/decode time). `audio gain` sets playback volume.
 
 Codec2 comes from https://github.com/meshtastic/ESP32_Codec2 (pinned in platformio.ini,
 heltec_v3 env only). It downloads on the first build.
+
+## LilyGO T-Beam
+
+Build `tbeam` for the SX1276 radio or `tbeam_sx1262` for the SX1262 (the radio module's
+shield or LilyGO's label says which). Flash all T-Beams at once with
+`.\upload_all.ps1 -Env tbeam`.
+
+| Function | GPIO |
+|----------|------|
+| LoRa SCK / MISO / MOSI / CS / RST | 5 / 19 / 27 / 18 / 23 |
+| LoRa DIO0 / DIO1 (SX1276) | 26 / 33 |
+| LoRa DIO1 / BUSY (SX1262, TCXO 1.8 V) | 33 / 32 |
+| GPS TX -> ESP32 / ESP32 -> GPS RX / PPS | 34 / 12 / 37 (built in) |
+| OLED + PMU I2C SDA / SCL | 21 / 22 |
+| LED | 4 |
+| Slot timing pulse | 25 |
+
+At boot it prints `boot: pmu AXP192` (or AXP2101). "PMU not found" means the radio and
+GPS may be unpowered. No audio pins are assigned on the T-Beam yet, so voice is off.
 
 ## Amateur bands (Part 97)
 

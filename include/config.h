@@ -57,6 +57,32 @@
 #define PIN_OLED_SCL   15
 #define PIN_OLED_RST   16
 #define PIN_VEXT       21           // LOW powers the OLED
+#elif defined(BOARD_TBEAM)
+// ---- LilyGO T-Beam v1.0 / v1.1 / v1.2 (ESP32, SX1276 or SX1262, built-in GPS) ----
+// The PMU (AXP192, or AXP2101 on v1.2) powers the radio and GPS; src/pmu.cpp turns them on.
+#if defined(TBEAM_SX1262)
+#define RADIO_SX1262
+#define PIN_LORA_BUSY  32
+#define LORA_TCXO_V    1.8f
+#else
+#define PIN_LORA_DIO0  26
+#endif
+#define PIN_LORA_SCK   5
+#define PIN_LORA_MISO  19
+#define PIN_LORA_MOSI  27
+#define PIN_LORA_CS    18
+#define PIN_LORA_RST   23
+#define PIN_LORA_DIO1  33
+#define PIN_LED        4
+// Built-in NEO-6M / NEO-M8N: GPS TX -> GPIO34, GPIO12 -> GPS RX, PPS -> GPIO37.
+#define PIN_GPS_RX     34
+#define PIN_GPS_TX     12
+#define PIN_GPS_PPS    37
+#define PIN_SLOT_DEBUG 25
+#define PIN_OLED_SDA   21           // shared with the PMU
+#define PIN_OLED_SCL   22
+#define PIN_OLED_RST   -1
+#define PIN_VEXT       -1
 #else
 // ---- LilyGO T3 LoRa32 V2.1_1.6 (ESP32 + SX1276) ----
 #define PIN_LORA_SCK   5
@@ -124,4 +150,4 @@
 #define PKT_PAYLOAD_MAX 64
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
 
-#define FW_VERSION     "0.9.0-voice"
+#define FW_VERSION     "0.10.0-voice"
