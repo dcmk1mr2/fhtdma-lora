@@ -44,6 +44,11 @@ int64_t currentS0();
 int position(int64_t s);  // frame position of slot s, -1 if unknown
 uint32_t permId();
 const char* nameFor(uint8_t addr);  // display name, nullptr if unknown
+// A node's own call sign (each node sets its own with `set call`... see terminal), or
+// "id N" until we've heard it. Rotates through 4 buffers: up to 4 labels per printf.
+const char* nodeLabel(uint8_t addr);
+// Static mode: remember the call sign a node sent (ALIVE ident or test packet).
+void noteCall(uint8_t addr, const uint8_t* call8);
 void printStatus(Print& out);
 void printWho(Print& out);
 void restart();           // drop out and listen again (after settings change)

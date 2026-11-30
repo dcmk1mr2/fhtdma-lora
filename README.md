@@ -14,6 +14,8 @@ https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
 ## Status
 
+**0.8.0:** each node has its own call sign: `set mycall KD2ABC-7` (1-8 characters, replaces `set name`, which still works). Received lines, messages, voice, `stats`, `status` and the OLED show the sender's call sign. In static mode a node sends its call every 10 frames (and inside test packets) so the others learn it; in managed mode it goes through JOIN and the directory as names did. The net call (`set call`) still seeds the hop sequence and must match on all nodes. Packets still carry the 1-byte ID, so 0.8.0 talks to 0.7.x (older nodes show as `id N`).
+
 **0.7.3:** two bench masters can now find each other: a master skips about 1 beacon in 8 (never two in a row) to listen, so the 0.7.2 lower-ID rule can kick in; bench nodes warn when they hear beacons from two different masters.
 
 **0.7.2:** only one bench master: a bench master that hears another master with a lower ID switches itself to `time bench` (saved) and prints a notice; the lower ID keeps going and prints a warning. The `status` airtime label now shows the real largest packet (70 bytes).
@@ -79,7 +81,7 @@ How a net forms (design doc section 5):
    same slot map, so nobody has to rejoin.
 7. If two managers hear each other, the one with the **lower ID** keeps the role and
    the other rejoins.
-8. **Names:** `set name` (up to 8 characters, default N-XXXX). The manager refuses a
+8. **Call signs:** `set mycall` (up to 8 characters, default N-XXXX; `set name` still works). The manager refuses a
    duplicate and sends the directory in free slots. Messages show the sender's name,
    and `who` lists the net.
 
@@ -231,7 +233,7 @@ audio meter on|off   print the mic level twice a second
 audio mic left|right I2S channel for the mic (L/R to GND = left)
 set                  show all current settings
 set call <CALL>      net call sign (all nodes in a net must match)
-set name <name>      display name, 1-8 characters, no spaces, unique on the net
+set mycall <CALL>    this node's own call sign, 1-8 characters, unique on the net
 set netmode <mode>   managed (default) | static
 set listen <s>       how long to listen for a manager before starting a net
 set n <2-256>        starting N if this node starts the net (static mode: N for all)
@@ -250,7 +252,7 @@ reboot
 
 Settings are saved to flash when changed. Numbers must be whole numbers in range
 (`set ch 5x` is refused rather than read as 5). Changing `call`, `netmode`, `time`
-or `hop` makes the node rejoin the net. `set name` on the manager renames it in place;
+or `hop` makes the node rejoin the net. `set mycall` on the manager renames it in place;
 on a member it rejoins so the manager can check the name. `set n` and `set id` only
 cause a rejoin in static mode.
 
@@ -258,7 +260,7 @@ cause a rejoin in static mode.
 
 1. Flash every board. Keep `set call` the same on all and the bench time setup from
    step 2 (one `benchmaster`, the rest `bench`).
-2. Give each board a name: `set name Base1`, `set name Base2`, ...
+2. Give each board its own call sign: `set mycall KD2ABC`, `set mycall W6MRR-2`, ...
 3. Reset all boards. Within about 25 s one of them prints "starting the net as manager",
    and the others print "Net: joining" and then "Net: member".
 4. `who` on any board lists the net with names, addresses, slots, manager and deputies.

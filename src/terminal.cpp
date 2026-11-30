@@ -50,7 +50,7 @@ static void help() {
       "  text                 enter text mode (type exit to leave)\r\n"
       "  test on|off          test mode: send a ping every interval, log what is heard\r\n"
       "  stats [reset]        per-node packet counts, loss, RSSI, time error\r\n"
-      "  who                  nodes on the net: name, address, slot, last heard\r\n"
+      "  who                  nodes on the net: call, address, slot, last heard\r\n"
       "  audio                mic level, PTT and audio test status\r\n"
       "  audio loop on|off|ptt|codec  mic to speaker: always, off, while PTT held, or through Codec2\r\n"
       "  audio tone on|off    1 kHz test tone on the audio output\r\n"
@@ -60,7 +60,7 @@ static void help() {
       "  audio micgain <dB>   mic gain before Codec2, -10 to 30 (saved, default 12)\r\n"
       "  set                  show all settings\r\n"
       "  set call <CALL>      net call sign (all nodes in a net must match)\r\n"
-      "  set name <name>      display name, 1-8 characters, no spaces (unique on the net)\r\n"
+      "  set mycall <CALL>    this node's own call sign, 1-8 chars, e.g. KD2ABC-7 (unique)\r\n"
       "  set netmode <mode>   managed (net manager assigns slots) | static (slot = id)\r\n"
       "  set listen <s>       seconds to listen for a manager before starting a net\r\n"
       "  set n <2-256>        starting N if this node starts the net (static: N for all)\r\n"
@@ -90,7 +90,7 @@ static bool parseNum(const char* s, long lo, long hi, long& out) {
 static void showSettings() {
   bool stat = g_settings.netMode == NetMode::Static;
   Serial.printf("  call      %s\r\n", g_settings.call);
-  Serial.printf("  name      %s\r\n", g_settings.name);
+  Serial.printf("  mycall    %s\r\n", g_settings.name);
   Serial.printf("  netmode   %s\r\n", stat ? "static" : "managed");
   Serial.printf("  listen    %u s%s\r\n", g_settings.listenSec, stat ? " (managed mode only)" : "");
   Serial.printf("  n         %u%s\r\n", g_settings.slots, stat ? "" : " (used if this node starts the net)");
@@ -157,7 +157,7 @@ static void cmdSet(char* key, char* val, bool extra) {
     return;
   }
   if (!val) {
-    Serial.print("usage: set <call|name|netmode|listen|id|n|hop|ch|power|interval|time|gps|voice|codec> <value>  (set alone lists them)\r\n");
+    Serial.print("usage: set <call|mycall|netmode|listen|id|n|hop|ch|power|interval|time|gps|voice|codec> <value>  (set alone lists them)\r\n");
     return;
   }
   if (extra) {
@@ -186,19 +186,20 @@ static void cmdSet(char* key, char* val, bool extra) {
     if (!isStatic) Serial.print("note: id is only used in static mode; the net manager assigns addresses\r\n");
     else if (v >= g_settings.slots) Serial.printf("note: id must be below N (%u) to get a slot\r\n", g_settings.slots);
     rejoin = isStatic;
-  } else if (!strcasecmp(key, "name")) {
+  } else if (!strcasecmp(key, "mycall") || !strcasecmp(key, "name")) {
     size_t n = strlen(val);
     if (n < 1 || n > 8) {
-      Serial.print("name must be 1-8 characters\r\n");
+      Serial.print("mycall must be 1-8 characters, e.g. KD2ABC or KD2ABC-7\r\n");
       return;
     }
     for (const char* p = val; *p; p++) {
       if (*p < 33 || *p > 126) {
-        Serial.print("name can use letters, digits and symbols only\r\n");
+        Serial.print("mycall can use letters, digits and symbols only\r\n");
         return;
       }
     }
     strlcpy(g_settings.name, val, sizeof(g_settings.name));
+    for (char* q = g_settings.name; *q; q++) *q = toupper(*q);
     net::nameChanged();  // manager renames itself in place; a member rejoins with the new name
   } else if (!strcasecmp(key, "netmode")) {
     if (!strcasecmp(val, "managed")) g_settings.netMode = NetMode::Managed;
@@ -502,8 +503,8 @@ static void handleLine() {
 }
 
 void begin() {
-  Serial.printf("\r\nFH-TDMA LoRa node %s, net %s, node %u. Type help.\r\n", FW_VERSION, g_settings.call,
-                g_settings.nodeId);
+  Serial.printf("\r\nFH-TDMA LoRa node %s, net %s, %s (ID %u). Type help.\r\n", FW_VERSION, g_settings.call,
+                g_settings.name, g_settings.nodeId);
   showPrompt();
 }
 

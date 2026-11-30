@@ -45,9 +45,8 @@ void loop() {
 
   static const char* roleTag[] = {"off", "static", "listen", "joining", "member", "MGR"};
   uint8_t a = net::myAddr();
-  if (a == ADDR_NONE) snprintf(line, sizeof(line), "%s %s/-  %s", g_settings.name, g_settings.call,
-                               roleTag[(int)net::role()]);
-  else snprintf(line, sizeof(line), "%s %s/%u  %s", g_settings.name, g_settings.call, a, roleTag[(int)net::role()]);
+  if (a == ADDR_NONE) snprintf(line, sizeof(line), "%s/-  %s", g_settings.name, roleTag[(int)net::role()]);
+  else snprintf(line, sizeof(line), "%s/%u  %s", g_settings.name, a, roleTag[(int)net::role()]);
   s_oled.drawString(0, 0, line);
 
   if (!g.data) snprintf(line, sizeof(line), "GPS: no data");

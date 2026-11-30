@@ -241,7 +241,7 @@ void onPacket(uint8_t src, uint16_t seq, uint8_t flags, const uint8_t* p, size_t
     if (src < net::myAddr()) {
       s_tx = false;
       s_wantTx = false;
-      terminal::printAsync("! Voice collision: address %u has the floor", src);
+      terminal::printAsync("! Voice collision: %s has the floor", net::nodeLabel(src));
     } else {
       return;
     }
@@ -257,7 +257,7 @@ void onPacket(uint8_t src, uint16_t seq, uint8_t flags, const uint8_t* p, size_t
   }
   s_lastSeq = seq;
   s_haveSeq = true;
-  if (newTalk) terminal::printAsync("[RX voice from address %u, Codec2 %d]", src, modeBitrate(mode));
+  if (newTalk) terminal::printAsync("[RX voice from %s, Codec2 %d]", net::nodeLabel(src), modeBitrate(mode));
 
   portENTER_CRITICAL(&s_mux);
   if (mode != s_rxMode) {

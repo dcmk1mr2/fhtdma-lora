@@ -349,7 +349,7 @@ static void managerAllocate(uint32_t permId, const char* name) {
   for (int i = 0; i < s_ackCount; i++)
     if (s_acks[i].permId == permId) { s_acks[i] = {permId, addr, 3}; queued = true; }
   if (!queued && s_ackCount < 8) s_acks[s_ackCount++] = {permId, addr, 3};
-  terminal::printAsync("* %s joined as address %u", name[0] ? name : "node", addr);
+  terminal::printAsync("* %s joined as %s", name[0] ? name : "node", nodeLabel(addr));
 }
 
 static void managerReclaim() {
@@ -366,7 +366,7 @@ static void managerReclaim() {
         if (s_sch.owner[p] == e.addr) s_sch.owner[p] = OWNER_FREE;
       portEXIT_CRITICAL(&s_mux);
       changed = true;
-      terminal::printAsync("* %s (address %u) silent for %lu frames, slot freed", e.name, e.addr,
+      terminal::printAsync("* %s (%s) silent for %lu frames, slot freed", e.name, nodeLabel(e.addr),
                            (unsigned long)SILENT_FRAMES);
     }
   }
@@ -824,13 +824,40 @@ int position(int64_t s) {
 
 uint32_t permId() { return s_permId; }
 
+// Call signs heard from other nodes in static mode (no directory there).
+static char s_heardCall[256][9];
+
+void noteCall(uint8_t addr, const uint8_t* call8) {
+  if (addr == ADDR_NONE) return;
+  char c[9];
+  memcpy(c, call8, 8);
+  c[8] = 0;
+  for (int i = 0; c[i]; i++)
+    if (c[i] < 33 || c[i] > 126) return;  // not a call sign (older firmware's filler)
+  if (!c[0]) return;
+  strlcpy(s_heardCall[addr], c, sizeof(s_heardCall[addr]));
+}
+
 const char* nameFor(uint8_t addr) {
   DirEntry* e = dirByAddr(addr);
-  return (e && e->name[0]) ? e->name : nullptr;
+  if (e && e->name[0]) return e->name;
+  return s_heardCall[addr][0] ? s_heardCall[addr] : nullptr;
+}
+
+const char* nodeLabel(uint8_t addr) {
+  static char buf[4][12];
+  static uint8_t k = 0;
+  char* b = buf[k++ & 3];
+  uint8_t me = myAddr();
+  const char* n = (addr != ADDR_NONE && addr == me) ? g_settings.name : nameFor(addr);
+  if (n && n[0]) strlcpy(b, n, sizeof(buf[0]));
+  else if (addr == ADDR_NONE) strlcpy(b, "id ?", sizeof(buf[0]));
+  else snprintf(b, sizeof(buf[0]), "id %u", addr);
+  return b;
 }
 
 void printStatus(Print& out) {
-  out.printf("Net role:  %s, mode %s, ID %08lX, name %s\r\n", roleName(s_role),
+  out.printf("Net role:  %s, mode %s, ID %08lX, call %s\r\n", roleName(s_role),
              g_settings.netMode == NetMode::Static ? "static" : "managed", (unsigned long)s_permId, g_settings.name);
   if (s_role == Role::Member || s_role == Role::Manager || s_role == Role::Joining) {
     out.printf("           address %u, N=%u, S0=%lld", s_sch.myAddr == ADDR_NONE ? 0 : s_sch.myAddr, s_sch.n,

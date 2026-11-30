@@ -73,7 +73,8 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
   if (addrReal && me != ADDR_NONE && h.src == me && h.type != PKT_JOIN &&
       (s_lastDupWarnMs == 0 || millis() - s_lastDupWarnMs > 30000)) {  // at most every 30 s
     s_lastDupWarnMs = millis();
-    terminal::printAsync("! Heard another node using my address %u.%s", h.src,
+    const char* other = net::nameFor(h.src);
+    terminal::printAsync("! Heard another node (%s) using my ID %u.%s", other ? other : "call unknown", h.src,
                          g_settings.netMode == NetMode::Static ? " Give each node its own ID." : "");
   }
   if (h.src == ADDR_NONE) return;  // JOIN from a node without an address
@@ -94,15 +95,14 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
       text[k] = 0;
       for (size_t i = 0; i < k; i++)
         if (text[i] < 32 || text[i] > 126) text[i] = '?';
-      const char* name = net::nameFor(h.src);
-      if (name) terminal::printAsync("[%s] %s", name, text);
-      else terminal::printMessage(g_settings.call, h.src, text);
+      terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
       break;
     }
     case PKT_TEST: {
       track(h.src, h.seq, info.rssi, info.snr);
+      if (plen >= 16) net::noteCall(h.src, p + 8);  // sender's call sign rides in bytes 8-15
       char line[200];
-      int l = snprintf(line, sizeof(line), "RX test  src=%3u seq=%5u%s rssi=%6.1f snr=%5.1f", h.src, h.seq, where,
+      int l = snprintf(line, sizeof(line), "RX test  src=%-8s seq=%5u%s rssi=%6.1f snr=%5.1f", net::nodeLabel(h.src), h.seq, where,
                        info.rssi, info.snr);
       if (plen >= 8 && timeIsShared()) {
         int64_t err = timebase::toNetwork(info.rxDoneLocalUs) - getI64(p);
@@ -125,7 +125,7 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
           g_settings.timeMode = TimeMode::Bench;
           settingsSave();
           timebase::reset();
-          terminal::printAsync("! Another bench master (node %u, lower ID) heard: this node is now time bench (saved)", h.src);
+          terminal::printAsync("! Another bench master (%s, ID %u, lower) heard: this node is now time bench (saved)", net::nodeLabel(h.src), h.src);
           net::restart();
           // fall through: sync to this beacon right away
         } else {
@@ -136,7 +136,7 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
             if (h.src == me)
               terminal::printAsync("! Another bench master is using my ID %u. Give each node its own ID", me);
             else
-              terminal::printAsync("! Another bench master (node %u) heard; it will switch to bench", h.src);
+              terminal::printAsync("! Another bench master (%s, ID %u) heard; it will switch to bench", net::nodeLabel(h.src), h.src);
           }
         }
       }
@@ -147,8 +147,8 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
         uint32_t now = millis();
         if (lastSrc != 0xFF && lastSrc != h.src && now - lastMs < 20000 && (lastWarn == 0 || now - lastWarn > 10000)) {
           lastWarn = now ? now : 1;
-          terminal::printAsync("! Time beacons from two bench masters (node %u and node %u). Only one node should be benchmaster",
-                               lastSrc, h.src);
+          terminal::printAsync("! Time beacons from two bench masters (%s and %s). Only one node should be benchmaster",
+                               net::nodeLabel(lastSrc), net::nodeLabel(h.src));
         }
         lastSrc = h.src;
         lastMs = now;
@@ -156,13 +156,16 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
       if (plen >= 8 && g_settings.timeMode == TimeMode::Bench) {
         bool first = !timebase::synced();
         timebase::syncFromBeacon(getI64(p), info.rxDoneLocalUs);
-        if (first) terminal::printAsync("* Bench time synced to node %u", h.src);
+        if (first) terminal::printAsync("* Bench time synced to %s", net::nodeLabel(h.src));
         else if (s_testMode)
-          terminal::printAsync("RX beacon src=%3u correction=%+lld us", h.src,
+          terminal::printAsync("RX beacon src=%-8s correction=%+lld us", net::nodeLabel(h.src),
                                (long long)timebase::lastCorrectionUs());
       }
       break;
     }
+    case PKT_ALIVE:
+      if (plen >= 8) net::noteCall(h.src, p);  // static-mode ident: the sender's call sign
+      break;
     case PKT_VOICE:
       voice::onPacket(h.src, h.seq, h.flags, p, plen);
       break;
@@ -183,6 +186,8 @@ static size_t buildTest(uint8_t* out, size_t max, int& stampOffset) {
   uint8_t payload[PKT_TEXT_MAX];
   putI64(payload, 0);
   for (size_t i = 8; i < sizeof(payload); i++) payload[i] = (uint8_t)i;
+  memset(payload + 8, 0, 8);
+  memcpy(payload + 8, g_settings.name, strnlen(g_settings.name, 8));  // our call sign
   stampOffset = PKT_HEADER_LEN;
   return buildPacket(PKT_TEST, nextSeq(), payload, sizeof(payload), out, max);
 }
@@ -196,6 +201,12 @@ static size_t buildBeacon(uint8_t* out, size_t max, int& stampOffset) {
 static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_t max, int& stampOffset) {
   if (kind == radio::SlotKind::Sync) return buildBeacon(buf, max, stampOffset);
   if (s_testMode) return buildTest(buf, max, stampOffset);
+  // Static mode: send our call sign every 10 frames so others can show it.
+  if (g_settings.netMode == NetMode::Static && slot - radio::lastOwnTxSlot() >= (int64_t)10 * net::currentN()) {
+    uint8_t call8[8] = {0};
+    memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
+    return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
+  }
   // Idle member: keepalive every 10 frames so the manager keeps our slot.
   if (g_settings.netMode == NetMode::Managed &&
       slot - radio::lastOwnTxSlot() >= (int64_t)10 * net::currentN()) {
@@ -270,7 +281,7 @@ void resetStats() {
 }
 
 void printStats(Print& out) {
-  out.print("addr name        rx  missed  loss%  avgRSSI  lastSNR  lastDt(us)  max|dt|(us)  beacons  heard(s ago)\r\n");
+  out.print("  id call        rx  missed  loss%  avgRSSI  lastSNR  lastDt(us)  max|dt|(us)  beacons  heard(s ago)\r\n");
   int shown = 0;
   for (int i = 0; i < 256; i++) {
     const NodeStats& n = s_stats[i];
@@ -299,7 +310,7 @@ void printStatus(Print& out) {
   out.printf("Firmware:  %s\r\n", FW_VERSION);
   out.printf("Net call:  %s (tag 0x%02X)\r\n", g_settings.call, netTag());
   if (g_settings.netMode == NetMode::Static) {
-    out.printf("Node ID:   %u of N=%u (static slots)", g_settings.nodeId, g_settings.slots);
+    out.printf("Node ID:   %u of N=%u (static slots), call %s", g_settings.nodeId, g_settings.slots, g_settings.name);
     if (g_settings.nodeId >= g_settings.slots) out.print("  ** id must be below N, this node never transmits **");
     out.print("\r\n");
   }
