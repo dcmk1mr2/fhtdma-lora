@@ -43,6 +43,7 @@ void setSlotFiller(SlotFiller f);
 bool setChannel(uint8_t ch);  // fixed / sync channel
 bool setPower(int8_t dbm);
 float channelMHz(uint8_t ch);
+bool txBlockedNoCall();  // ham band and no `set mycall`: radio refuses to transmit
 uint32_t airtimeUs(size_t len);
 
 bool hopping();             // currently running the TDMA/hop schedule

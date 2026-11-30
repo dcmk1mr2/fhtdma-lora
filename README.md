@@ -14,6 +14,8 @@ https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
 ## Status
 
+**0.9.0:** band setting with Part 97 amateur modes: `set band 915|33cm|70cm`, then `reboot`. 70cm hops over 10 channels, 433.1-434.9 MHz. On 33cm and 70cm the node refuses to transmit until `set mycall` holds your call sign, and it identifies by sending its call sign as plain ASCII (see Amateur bands below).
+
 **0.8.0:** each node has its own call sign: `set mycall KD2ABC-7` (1-8 characters, replaces `set name`, which still works). Received lines, messages, voice, `stats`, `status` and the OLED show the sender's call sign. In static mode a node sends its call every 10 frames (and inside test packets) so the others learn it; in managed mode it goes through JOIN and the directory as names did. The net call (`set call`) still seeds the hop sequence and must match on all nodes. Packets still carry the 1-byte ID, so 0.8.0 talks to 0.7.x (older nodes show as `id N`).
 
 **0.7.3:** two bench masters can now find each other: a master skips about 1 beacon in 8 (never two in a row) to listen, so the 0.7.2 lower-ID rule can kick in; bench nodes warn when they hear beacons from two different masters.
@@ -212,6 +214,38 @@ counters (packets, lost, encode/decode time). `audio gain` sets playback volume.
 
 Codec2 comes from https://github.com/meshtastic/ESP32_Codec2 (pinned in platformio.ini,
 heltec_v3 env only). It downloads on the first build.
+
+## Amateur bands (Part 97)
+
+`set band 33cm` or `set band 70cm`, then `reboot`. All nodes in a net must use the same band.
+`set band 915` returns to Part 15.
+
+| Band | Rules | Channels |
+|------|-------|----------|
+| 915 (default) | FCC Part 15.247 frequency hopping, no licence | 127 × 200 kHz, 902.3-927.5 MHz |
+| 33cm | Part 97 amateur, licence needed | same 127 channels |
+| 70cm | Part 97 amateur, licence needed | 10 × 200 kHz, 433.1-434.9 MHz (logical channel k uses k mod 10) |
+
+**Station ID.** Each node's `mycall` is its station ID. On a ham band the radio refuses to
+transmit until `mycall` is set (the default `N-XXXX` doesn't count). The call sign goes out
+as 8 bytes of plain ASCII in an ALIVE packet at least every 10 frames while the node is
+otherwise idle (about every 11 s at N = 8), and in bytes 8-15 of every test packet. This
+packet format is published here so the ID can be read: LoRa SF7, 125 kHz, CR 4/5,
+explicit header, CRC on, sync word 0x12; header byte 0 = type (7 = ALIVE), payload = call sign.
+
+**Things the firmware doesn't check, so you should:**
+- **Hardware:** 70cm needs the 433/470 MHz version of the board and a 70 cm antenna. A
+  915 MHz board's RF filter and matching block most of a 433 MHz signal.
+- **Power:** the SX1262 tops out around 22 dBm (160 mW), well under the 10 W PEP
+  spread-spectrum limit (97.313(j)).
+- **70cm sharing:** amateurs are secondary to federal radar in 420-450 MHz. Near some
+  military radar sites (PAVE PAWS and others listed in 97.313(f)) power is capped at 50 W
+  EIRP, and 420-430 MHz is closed north of Line A. The 433-435 MHz plan used here stays
+  clear of the 432-433 weak-signal and 435-438 satellite segments, but check your local
+  band plan and coordinator; some areas use 433-435 MHz for links or ATV.
+- **Voice:** a talker holding PTT for more than 10 minutes would go 10 minutes without an
+  ID; release PTT at least that often.
+- **No encryption** is used, as Part 97 requires.
 
 ## Terminal commands
 

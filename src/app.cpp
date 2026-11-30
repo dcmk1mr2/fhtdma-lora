@@ -208,9 +208,12 @@ static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_
     return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
   }
   // Idle member: keepalive every 10 frames so the manager keeps our slot.
+  // It carries our call sign too (station ID on the ham bands).
   if (g_settings.netMode == NetMode::Managed &&
       slot - radio::lastOwnTxSlot() >= (int64_t)10 * net::currentN()) {
-    return buildPacket(PKT_ALIVE, 0, nullptr, 0, buf, max);
+    uint8_t call8[8] = {0};
+    memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
+    return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
   }
   return 0;
 }
@@ -244,6 +247,12 @@ bool sendText(const char* text) {
 }
 
 void loop() {
+  static uint32_t lastIdWarn = 0;
+  if (radio::txBlockedNoCall() && (lastIdWarn == 0 || millis() - lastIdWarn > 30000)) {
+    lastIdWarn = millis() ? millis() : 1;
+    terminal::printAsync("! %s is an amateur band: not transmitting until you set your call sign (set mycall <CALL>)",
+                         bandName(g_settings.band));
+  }
   // With TDMA running, test pings and beacons come from the slot filler.
   // Unslotted (hop off, or local time) they are sent on timers instead.
   if (radio::hopping()) return;
@@ -316,6 +325,15 @@ void printStatus(Print& out) {
   }
   net::printStatus(out);
   out.printf("Power:     %d dBm\r\n", g_settings.powerDbm);
+  if (g_settings.band == Band::Ham70)
+    out.printf("Band:      70cm amateur (Part 97), %u channels %.1f-%.1f MHz, ID: %s%s\r\n", CH70_COUNT,
+               CH70_BASE_MHZ, CH70_BASE_MHZ + CH_STEP_MHZ * (CH70_COUNT - 1), g_settings.name,
+               myCallIsSet() ? "" : "  ** set mycall: not transmitting **");
+  else if (g_settings.band == Band::Ham33)
+    out.printf("Band:      33cm amateur (Part 97), 127 channels 902.3-927.5 MHz, ID: %s%s\r\n", g_settings.name,
+               myCallIsSet() ? "" : "  ** set mycall: not transmitting **");
+  else
+    out.printf("Band:      915 (FCC Part 15.247 hopping), 127 channels 902.3-927.5 MHz\r\n");
   out.printf("Radio:     SF%d BW%.0f kHz CR4/%d, preamble %d, %d-byte airtime %.1f ms, TX latency %ld us\r\n",
              LORA_SF, LORA_BW_KHZ, LORA_CR, LORA_PREAMBLE, PKT_MAX_LEN, radio::airtimeUs(PKT_MAX_LEN) / 1000.0f,
              (long)radio::txLatencyUs());

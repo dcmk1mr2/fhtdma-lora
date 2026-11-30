@@ -13,6 +13,14 @@ enum class NetMode : uint8_t {
   Static = 1,   // fixed slot = node id (step 2)
 };
 
+// Band and rules. Logical channels 0..126 (hop sequence, `set ch`) map to radio
+// frequencies per band; see radio::channelMHz().
+enum class Band : uint8_t {
+  Ism915 = 0,  // 902-928 MHz, FCC Part 15.247 hopping (default)
+  Ham33 = 1,   // 902-928 MHz, Part 97 amateur: same channels, station ID required
+  Ham70 = 2,   // 70 cm, Part 97 amateur: 10 channels 433.1-434.9 MHz, station ID required
+};
+
 struct Settings {
   char call[11];          // net call sign, seeds the hop sequence
   uint8_t nodeId;         // 0..N-1 (slot owner id)
@@ -31,7 +39,8 @@ struct Settings {
   int8_t audioGainDb;     // audio output gain, -40..+30 dB
   int8_t micGainDb;       // mic gain, -10..+30 dB
   bool voiceOn;           // PTT sends Codec2 voice
-  uint16_t voiceBitrate;  // Codec2 mode: 2400, 1600 or 1200
+  uint16_t voiceBitrate;  // Codec2 mode: 3200, 2400, 1600 or 1200
+  Band band;
 };
 
 extern Settings g_settings;
@@ -46,6 +55,12 @@ void recomputeNetTag();
 
 // Name of the board function using this GPIO, or nullptr if it is free for the GPS.
 const char* pinUse(int pin);
+
+const char* bandName(Band b);
+bool parseBand(const char* s, Band& out);
+inline bool bandIsHam(Band b) { return b == Band::Ham33 || b == Band::Ham70; }
+// Part 97 needs the operator's call sign: the default N-XXXX name doesn't count.
+bool myCallIsSet();
 
 const char* timeModeName(TimeMode m);
 bool parseTimeMode(const char* s, TimeMode& out);

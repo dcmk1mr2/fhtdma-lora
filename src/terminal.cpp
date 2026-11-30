@@ -60,6 +60,7 @@ static void help() {
       "  audio micgain <dB>   mic gain before Codec2, -10 to 30 (saved, default 12)\r\n"
       "  set                  show all settings\r\n"
       "  set call <CALL>      net call sign (all nodes in a net must match)\r\n"
+      "  set band <band>      915 (Part 15, default) | 33cm | 70cm (Part 97 amateur, needs mycall)\r\n"
       "  set mycall <CALL>    this node's own call sign, 1-8 chars, e.g. KD2ABC-7 (unique)\r\n"
       "  set netmode <mode>   managed (net manager assigns slots) | static (slot = id)\r\n"
       "  set listen <s>       seconds to listen for a manager before starting a net\r\n"
@@ -91,6 +92,7 @@ static void showSettings() {
   bool stat = g_settings.netMode == NetMode::Static;
   Serial.printf("  call      %s\r\n", g_settings.call);
   Serial.printf("  mycall    %s\r\n", g_settings.name);
+  Serial.printf("  band      %s\r\n", bandName(g_settings.band));
   Serial.printf("  netmode   %s\r\n", stat ? "static" : "managed");
   Serial.printf("  listen    %u s%s\r\n", g_settings.listenSec, stat ? " (managed mode only)" : "");
   Serial.printf("  n         %u%s\r\n", g_settings.slots, stat ? "" : " (used if this node starts the net)");
@@ -157,7 +159,7 @@ static void cmdSet(char* key, char* val, bool extra) {
     return;
   }
   if (!val) {
-    Serial.print("usage: set <call|mycall|netmode|listen|id|n|hop|ch|power|interval|time|gps|voice|codec> <value>  (set alone lists them)\r\n");
+    Serial.print("usage: set <call|mycall|band|netmode|listen|id|n|hop|ch|power|interval|time|gps|voice|codec> <value>  (set alone lists them)\r\n");
     return;
   }
   if (extra) {
@@ -276,6 +278,20 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.voiceBitrate = (uint16_t)v;
+  } else if (!strcasecmp(key, "band")) {
+    Band b;
+    if (!parseBand(val, b)) {
+      Serial.print("band must be 915 (Part 15), 33cm or 70cm (Part 97 amateur)\r\n");
+      return;
+    }
+    g_settings.band = b;
+    settingsSave();
+    if (b == Band::Ham70)
+      Serial.print("70cm needs a 433 MHz board and antenna; a 915 MHz board's RF filter blocks most of the signal.\r\n");
+    if (bandIsHam(b) && !myCallIsSet())
+      Serial.print("Amateur band: set your call sign with set mycall <CALL> or the node won't transmit.\r\n");
+    Serial.printf("Band %s saved; type reboot to use it. All nodes in a net must use the same band.\r\n", bandName(b));
+    return;
   } else if (!strcasecmp(key, "time")) {
     TimeMode m;
     if (!parseTimeMode(val, m)) {

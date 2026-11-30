@@ -27,6 +27,7 @@ static void defaults() {
   g_settings.micGainDb = 12;
   g_settings.voiceOn = true;
   g_settings.voiceBitrate = 2400;
+  g_settings.band = Band::Ism915;
 }
 
 const char* pinUse(int p) {
@@ -77,6 +78,8 @@ void settingsLoad() {
   g_settings.hop = prefs.getBool("hop", g_settings.hop);
   prefs.getString("name", g_settings.name, sizeof(g_settings.name));
   g_settings.netMode = (NetMode)prefs.getUChar("nmode", (uint8_t)g_settings.netMode);
+  g_settings.band = (Band)prefs.getUChar("band", (uint8_t)g_settings.band);
+  if ((uint8_t)g_settings.band > (uint8_t)Band::Ham70) g_settings.band = Band::Ism915;
   g_settings.listenSec = prefs.getUShort("listen", g_settings.listenSec);
   g_settings.gpsRx = prefs.getChar("grx", g_settings.gpsRx);
   g_settings.gpsTx = prefs.getChar("gtx", g_settings.gpsTx);
@@ -118,6 +121,7 @@ void settingsSave() {
   prefs.putBool("hop", g_settings.hop);
   prefs.putString("name", g_settings.name);
   prefs.putUChar("nmode", (uint8_t)g_settings.netMode);
+  prefs.putUChar("band", (uint8_t)g_settings.band);
   prefs.putUShort("listen", g_settings.listenSec);
   prefs.putChar("grx", g_settings.gpsRx);
   prefs.putChar("gtx", g_settings.gpsTx);
@@ -137,6 +141,31 @@ void recomputeNetTag() {
 }
 
 uint8_t netTag() { return s_netTag; }
+
+const char* bandName(Band b) {
+  switch (b) {
+    case Band::Ism915: return "915";
+    case Band::Ham33: return "33cm";
+    case Band::Ham70: return "70cm";
+  }
+  return "?";
+}
+
+bool parseBand(const char* s, Band& out) {
+  for (uint8_t i = 0; i <= (uint8_t)Band::Ham70; i++) {
+    if (strcasecmp(s, bandName((Band)i)) == 0) { out = (Band)i; return true; }
+  }
+  return false;
+}
+
+bool myCallIsSet() {
+  const char* n = g_settings.name;
+  if (!n[0]) return false;
+  // Default is N-XXXX (4 hex digits from the chip ID).
+  if (strlen(n) == 6 && n[0] == 'N' && n[1] == '-' && isxdigit(n[2]) && isxdigit(n[3]) && isxdigit(n[4]) && isxdigit(n[5]))
+    return false;
+  return true;
+}
 
 const char* timeModeName(TimeMode m) {
   switch (m) {

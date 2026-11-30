@@ -104,6 +104,10 @@
 #define CH_BASE_MHZ    902.3f
 #define CH_STEP_MHZ    0.2f
 #define CH_DEFAULT     63           // 914.9 MHz: fixed channel with hop off, bench sync channel
+// 70 cm (Part 97): logical channel k -> 433.1 + 0.2*(k mod 10) MHz, 433.1-434.9 MHz.
+// Stays inside 433-435 MHz, clear of the 432-433 weak-signal and 435-438 satellite segments.
+#define CH70_BASE_MHZ  433.1f
+#define CH70_COUNT     10
 
 // ---- TDMA timing (design doc defaults) ----
 #define SLOT_US        140000       // T: slot time (140 ms since 0.7.0, to fit Codec2 3200)
@@ -120,4 +124,4 @@
 #define PKT_PAYLOAD_MAX 64
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
 
-#define FW_VERSION     "0.8.0-voice"
+#define FW_VERSION     "0.9.0-voice"

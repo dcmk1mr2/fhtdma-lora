@@ -77,7 +77,10 @@ static void IRAM_ATTR onRadioIrq() {
   if (woken) portYIELD_FROM_ISR();
 }
 
-float channelMHz(uint8_t ch) { return CH_BASE_MHZ + CH_STEP_MHZ * ch; }
+float channelMHz(uint8_t ch) {
+  if (g_settings.band == Band::Ham70) return CH70_BASE_MHZ + CH_STEP_MHZ * (ch % CH70_COUNT);
+  return CH_BASE_MHZ + CH_STEP_MHZ * ch;
+}
 
 static void startRx() {
   int st = s_radio.startReceive();
@@ -95,7 +98,16 @@ static void tune(uint8_t ch) {
 
 uint32_t airtimeUs(size_t len) { return (uint32_t)s_radio.getTimeOnAir(len); }
 
+static volatile bool s_idBlocked = false;
+bool txBlockedNoCall() { return s_idBlocked; }
+
 static void startTx(TxItem& it) {
+  // Part 97: no transmitting until this node has the operator's call sign.
+  if (bandIsHam(g_settings.band) && !myCallIsSet()) {
+    s_idBlocked = true;
+    return;
+  }
+  s_idBlocked = false;
   int64_t now = timebase::localUs();
   if (it.stampOffset >= 0 && it.stampOffset + 8 <= it.len) {
     int64_t endLocal = now + airtimeUs(it.len) + s_txLatencyUs;
