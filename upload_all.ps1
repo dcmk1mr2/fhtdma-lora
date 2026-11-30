@@ -16,6 +16,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Via upload_all.bat (powershell -File) "-Ports COM3,COM5" arrives as one string: split it.
+$Ports = @($Ports | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 Set-Location -Path $PSScriptRoot
 
 # Find PlatformIO: on PATH, or where the VS Code extension installs it.
