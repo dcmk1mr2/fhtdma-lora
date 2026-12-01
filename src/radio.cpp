@@ -118,7 +118,7 @@ static void startTx(TxItem& it) {
   int st = s_radio.startTransmit(it.buf, it.len);
   if (st == RADIOLIB_ERR_NONE) {
     s_state = State::Tx;
-    digitalWrite(PIN_LED, HIGH);
+    digitalWrite(PIN_LED, LED_ON);
     uint8_t ty = it.len ? (it.buf[0] & 0x3F) : 0;
     s_counters.txByType[ty < 9 ? ty : 0]++;
   } else {
@@ -133,7 +133,7 @@ static void handleIrq() {
   int64_t t = s_irqLocalUs;
   if (s_state == State::Tx) {
     s_radio.finishTransmit();
-    digitalWrite(PIN_LED, LOW);
+    digitalWrite(PIN_LED, LED_OFF);
     s_counters.txOk++;
     // Self-calibrate: how much longer than the computed airtime did it take
     // from stamping to TX done? Covers SPI, mode switching and PA ramp.
@@ -250,7 +250,7 @@ static void runSlotted() {
     int64_t pulseStart = esp_timer_get_time();
     if (s_state == State::Tx) {  // previous TX ran past the slot end
       s_counters.txOverrun++;
-      digitalWrite(PIN_LED, LOW);
+      digitalWrite(PIN_LED, LED_OFF);
     }
     bool benchSync = (g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::BenchMaster) &&
                      (slot % SYNC_PERIOD == 0);
@@ -350,6 +350,12 @@ bool begin() {
   // Sync word 0x12 maps to 0x1424 on the SX126x, which talks to SX127x private networks.
   int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
                          g_settings.powerDbm, LORA_PREAMBLE, LORA_TCXO_V);
+  if (st != RADIOLIB_ERR_NONE) {
+    // Some modules (E22 variants) use a plain crystal: retry without the TCXO.
+    Serial.printf("Radio init with TCXO failed (code %d), retrying with crystal\r\n", st);
+    st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+                       g_settings.powerDbm, LORA_PREAMBLE, 0.0f);
+  }
 #else
   int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
                          g_settings.powerDbm, LORA_PREAMBLE);
@@ -359,6 +365,14 @@ bool begin() {
     return false;
   }
 #ifdef RADIO_SX1262
+#if defined(PIN_LORA_RXEN) && defined(PIN_LORA_TXEN)
+  s_radio.setRfSwitchPins(PIN_LORA_RXEN, PIN_LORA_TXEN);  // MCU drives both RF switch lines
+#elif defined(PIN_LORA_RXEN)
+  s_radio.setRfSwitchPins(PIN_LORA_RXEN, RADIOLIB_NC);    // RX enable here, DIO2 handles TX
+#endif
+#ifdef LORA_DIO2_RF_SWITCH
+  s_radio.setDio2AsRfSwitch(true);
+#endif
   s_radio.setCRC(2);
   s_radio.setDio1Action(onRadioIrq);  // DIO1 signals both TX done and RX done
 #else

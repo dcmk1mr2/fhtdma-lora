@@ -27,7 +27,11 @@ static void defaults() {
   g_settings.micGainDb = 12;
   g_settings.voiceOn = true;
   g_settings.voiceBitrate = 2400;
+#ifdef BAND_70CM_ONLY
+  g_settings.band = Band::Ham70;
+#else
   g_settings.band = Band::Ism915;
+#endif
 }
 
 const char* pinUse(int p) {
@@ -40,6 +44,12 @@ const char* pinUse(int p) {
   if (p == PIN_LORA_DIO0) return "LoRa";
 #endif
   if (p == PIN_LORA_DIO1) return "LoRa";
+#ifdef PIN_LORA_RXEN
+  if (p == PIN_LORA_RXEN) return "LoRa RF switch";
+#endif
+#ifdef PIN_LORA_TXEN
+  if (p == PIN_LORA_TXEN) return "LoRa RF switch";
+#endif
   if (p == PIN_OLED_SDA || p == PIN_OLED_SCL || p == PIN_OLED_RST) return "OLED";
   if (p == PIN_VEXT) return "OLED power (Vext)";
   if (p == PIN_LED) return "LED";
@@ -49,7 +59,12 @@ const char* pinUse(int p) {
   if (p == PIN_AUDIO_OUT) return "audio out";
   if (p == PIN_PTT) return "PTT";
 #endif
-#if defined(BOARD_HELTEC_V3)
+#if defined(BOARD_XIAO_S3_WIO)
+  if (p == 19 || p == 20) return "native USB (the terminal)";
+  if (p == 0 || p == 3 || p == 45 || p == 46) return "a boot strapping pin";
+  if (p >= 26 && p <= 37) return "flash/PSRAM";
+  if (p > 48 || (p >= 22 && p <= 25)) return "not a usable GPIO";
+#elif defined(BOARD_HELTEC_V3)
   if (p == 43 || p == 44) return "USB serial (the terminal)";
   if (p == 0) return "PRG button";
   if (p == 3 || p == 45 || p == 46) return "a boot strapping pin";
@@ -80,6 +95,9 @@ void settingsLoad() {
   g_settings.netMode = (NetMode)prefs.getUChar("nmode", (uint8_t)g_settings.netMode);
   g_settings.band = (Band)prefs.getUChar("band", (uint8_t)g_settings.band);
   if ((uint8_t)g_settings.band > (uint8_t)Band::Ham70) g_settings.band = Band::Ism915;
+#ifdef BAND_70CM_ONLY
+  g_settings.band = Band::Ham70;  // 400 MHz module: nothing else suits its RF filter
+#endif
   g_settings.listenSec = prefs.getUShort("listen", g_settings.listenSec);
   g_settings.gpsRx = prefs.getChar("grx", g_settings.gpsRx);
   g_settings.gpsTx = prefs.getChar("gtx", g_settings.gpsTx);

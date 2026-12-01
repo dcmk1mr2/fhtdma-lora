@@ -14,6 +14,8 @@ https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
 ## Status
 
+**0.11.0:** more boards: Seeed XIAO ESP32-S3 + Wio-SX1262 (`xiao_s3_wio`) and an Ebyte E22-400M22S wired to an ESP32 DevKitC (`e22_400m_esp32`, 70cm Part 97 only). The LilyGO TTGO LoRa32 V2.1 was already supported (`lora32_v21`).
+
 **0.10.0:** LilyGO T-Beam support: `tbeam` (SX1276, the usual 915 MHz T-Beam) and `tbeam_sx1262` builds, with the built-in GPS and PPS on their default pins. The firmware switches on the T-Beam's power chip (AXP192 on v1.0/1.1, AXP2101 on v1.2) so the radio and GPS get power. `upload_all` also finds boards with WCH CH9102/CH340 USB chips.
 
 **0.9.0:** band setting with Part 97 amateur modes: `set band 915|33cm|70cm`, then `reboot`. 70cm hops over 10 channels, 433.1-434.9 MHz. On 33cm and 70cm the node refuses to transmit until `set mycall` holds your call sign, and it identifies by sending its call sign as plain ASCII (see Amateur bands below).
@@ -235,6 +237,31 @@ shield or LilyGO's label says which). Flash all T-Beams at once with
 
 At boot it prints `boot: pmu AXP192` (or AXP2101). "PMU not found" means the radio and
 GPS may be unpowered. No audio pins are assigned on the T-Beam yet, so voice is off.
+
+## Seeed XIAO ESP32-S3 + Wio-SX1262
+
+Build `xiao_s3_wio`. The terminal is the XIAO's own USB port. Radio pins are fixed by the
+kit (SCK 7, MISO 8, MOSI 9, NSS 41, RST 42, BUSY 40, DIO1 39, RX enable 38, DIO2 as the TX
+switch, TCXO 1.8 V). GPS: GPS TX -> GPIO44 (D7), GPIO43 (D6) -> GPS RX, PPS -> GPIO1 (D0).
+Slot pulse on GPIO2 (D1). An SSD1306 on the expansion board (SDA 5 / SCL 6) is used if fitted.
+
+## Ebyte E22-400M22S on an ESP32 DevKitC
+
+Build `e22_400m_esp32`. The E22-400M22S is a 410-493 MHz module, so this build is 70cm
+Part 97 only: it starts on `band 70cm`, refuses the other bands, and won't transmit until
+`set mycall` holds your call sign.
+
+| E22 pin | ESP32 GPIO |
+|---------|------------|
+| SCK / MISO / MOSI / NSS | 18 / 19 / 23 / 5 |
+| NRST / BUSY / DIO1 | 27 / 26 / 33 |
+| RXEN / TXEN (RF switch, driven by the ESP32) | 14 / 13 |
+| VCC / GND | 3.3 V (about 110 mA at 22 dBm) / GND |
+| DIO2 | not connected |
+
+GPS TX -> GPIO16, GPIO17 -> GPS RX, PPS -> GPIO4; slot pulse GPIO25; optional SSD1306 on
+21/22. The firmware tries the module's TCXO at 1.8 V and falls back to a crystal.
+Use a 70 cm antenna; never transmit without one.
 
 ## Amateur bands (Part 97)
 

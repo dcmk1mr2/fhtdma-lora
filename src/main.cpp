@@ -27,7 +27,7 @@ void setup() {
   delay(300);
   Serial.printf("\r\nFH-TDMA %s starting\r\n", FW_VERSION);
   pinMode(PIN_LED, OUTPUT);
-  digitalWrite(PIN_LED, LOW);
+  digitalWrite(PIN_LED, LED_OFF);
   randomSeed(esp_random());
 
   // Safe mode: hold PRG (GPIO0) through reset to skip GPS and audio setup.

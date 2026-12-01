@@ -83,6 +83,59 @@
 #define PIN_OLED_SCL   22
 #define PIN_OLED_RST   -1
 #define PIN_VEXT       -1
+#elif defined(BOARD_XIAO_S3_WIO)
+// ---- Seeed XIAO ESP32-S3 + Wio-SX1262 kit (862-930 MHz) ----
+// The terminal is the S3's native USB. Pins are GPIO numbers (XIAO pad names in brackets).
+#define RADIO_SX1262
+#define PIN_LORA_SCK   7            // D8
+#define PIN_LORA_MISO  8            // D9
+#define PIN_LORA_MOSI  9            // D10
+#define PIN_LORA_CS    41
+#define PIN_LORA_RST   42
+#define PIN_LORA_BUSY  40
+#define PIN_LORA_DIO1  39
+#define PIN_LORA_RXEN  38           // RF switch: RX enable (DIO2 drives TX)
+#define LORA_DIO2_RF_SWITCH
+#define LORA_TCXO_V    1.8f
+#define PIN_LED        21           // user LED, on when low
+#define LED_ACTIVE_LOW
+// GPS on the XIAO UART pads: GPS TX -> GPIO44 (D7), GPIO43 (D6) -> GPS RX, PPS -> GPIO1 (D0).
+#define PIN_GPS_RX     44
+#define PIN_GPS_TX     43
+#define PIN_GPS_PPS    1
+#define PIN_SLOT_DEBUG 2            // D1
+#define PIN_OLED_SDA   5            // D4, the expansion board's OLED (optional)
+#define PIN_OLED_SCL   6            // D5
+#define PIN_OLED_RST   -1
+#define PIN_VEXT       -1
+#elif defined(BOARD_E22_ESP32)
+// ---- Ebyte E22-400M22S (SX1262, 410-493 MHz, TCXO) wired to an ESP32 DevKitC ----
+// A 400 MHz module: only the 70cm amateur band (Part 97) suits its RF filter, so this
+// build starts on `band 70cm` and refuses 915/33cm. Suggested wiring (change to taste):
+//   E22 SCK 18, MISO 19, MOSI 23, NSS 5, NRST 27, BUSY 26, DIO1 33, RXEN 14, TXEN 13,
+//   VCC 3.3 V (the module draws ~110 mA at 22 dBm), GND. Leave DIO2 unconnected.
+#define RADIO_SX1262
+#define PIN_LORA_SCK   18
+#define PIN_LORA_MISO  19
+#define PIN_LORA_MOSI  23
+#define PIN_LORA_CS    5
+#define PIN_LORA_RST   27
+#define PIN_LORA_BUSY  26
+#define PIN_LORA_DIO1  33
+#define PIN_LORA_RXEN  14
+#define PIN_LORA_TXEN  13
+#define LORA_TCXO_V    1.8f
+#define BAND_70CM_ONLY
+#define PIN_LED        2            // DevKitC blue LED
+// GPS TX -> GPIO16, GPIO17 -> GPS RX, PPS -> GPIO4.
+#define PIN_GPS_RX     16
+#define PIN_GPS_TX     17
+#define PIN_GPS_PPS    4
+#define PIN_SLOT_DEBUG 25
+#define PIN_OLED_SDA   21           // optional SSD1306
+#define PIN_OLED_SCL   22
+#define PIN_OLED_RST   -1
+#define PIN_VEXT       -1
 #else
 // ---- LilyGO T3 LoRa32 V2.1_1.6 (ESP32 + SX1276) ----
 #define PIN_LORA_SCK   5
@@ -106,6 +159,13 @@
 #endif
 #ifndef HAS_AUDIO
 #define HAS_AUDIO      0
+#endif
+#ifdef LED_ACTIVE_LOW
+#define LED_ON  LOW
+#define LED_OFF HIGH
+#else
+#define LED_ON  HIGH
+#define LED_OFF LOW
 #endif
 #ifndef AUDIO_OUT_I2S
 #define AUDIO_OUT_I2S  0
@@ -150,4 +210,4 @@
 #define PKT_PAYLOAD_MAX 64
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
 
-#define FW_VERSION     "0.10.0-voice"
+#define FW_VERSION     "0.11.0-voice"

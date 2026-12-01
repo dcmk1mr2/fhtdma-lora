@@ -284,6 +284,12 @@ static void cmdSet(char* key, char* val, bool extra) {
       Serial.print("band must be 915 (Part 15), 33cm or 70cm (Part 97 amateur)\r\n");
       return;
     }
+#ifdef BAND_70CM_ONLY
+    if (b != Band::Ham70) {
+      Serial.print("this board's radio is a 400 MHz module: only 70cm works\r\n");
+      return;
+    }
+#endif
     g_settings.band = b;
     settingsSave();
     if (b == Band::Ham70)
@@ -366,7 +372,9 @@ static void cmdAudio(const char* what, const char* val, bool extra) {
 // Watch the free GPIOs for 3 s and report which ones toggle. With the GPS TX wired to
 // some pad, that pad shows hundreds of edges, which names its GPIO number.
 static void pinScan() {
-#if defined(BOARD_HELTEC_V3)
+#if defined(BOARD_XIAO_S3_WIO)
+  static const int8_t cand[] = {1, 2, 3, 4, 5, 6, 43, 44};
+#elif defined(BOARD_HELTEC_V3)
   static const int8_t cand[] = {1, 2, 3, 4, 5, 6, 7, 19, 20, 38, 39, 40, 41, 42, 45, 46, 47, 48};
 #else
   static const int8_t cand[] = {2, 4, 12, 13, 15, 16, 17, 21, 22, 23, 25, 32, 33, 34, 36, 37, 38, 39};
