@@ -1,82 +1,50 @@
 # FH-TDMA LoRa node firmware
 
-Firmware for a frequency-hopped TDMA LoRa network on the US 915 MHz band
-(FCC Part 15.247), with an external u-blox NEO-6M GPS. Supported boards:
+Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
+or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
+bench, from one board acting as time master. Current version: **0.11.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
-| Heltec WiFi LoRa 32 V3 / V3.2 (ESP32-S3) | SX1262 | `heltec_v3` (default) |
+| Heltec WiFi LoRa 32 V3 / V3.2 (ESP32-S3) | SX1262 | `heltec_v3` (default; only board with audio/voice) |
 | LilyGO T3 LoRa32 V2.1_1.6 | SX1276 | `lora32_v21` |
+| LilyGO T-Beam v1.0/1.1/1.2 (built-in GPS) | SX1276 or SX1262 | `tbeam`, `tbeam_sx1262` |
+| Seeed XIAO ESP32-S3 + Wio-SX1262 | SX1262 | `xiao_s3_wio` |
+| Ebyte E22-400M22S on an ESP32 DevKitC | SX1262, 410-493 MHz | `e22_400m_esp32` (70 cm Part 97 only) |
 | Heltec WiFi LoRa 32 V2 | SX1276 | `heltec_v2` |
 
-All boards use the same packet format and settings, so they can share a net. Design doc:
-https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
+All boards use the same packet format and settings, so they can share a net (on the same
+band). Hardware testing so far is on Heltec V3.2 boards (up to 6 nodes, static slots,
+bench time, voice); the other builds are compile-checked, and managed mode still has an
+open bug on hardware (several nodes can end up as manager).
+Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
-## Status
+## How it works
 
-**0.11.0:** more boards: Seeed XIAO ESP32-S3 + Wio-SX1262 (`xiao_s3_wio`) and an Ebyte E22-400M22S wired to an ESP32 DevKitC (`e22_400m_esp32`, 70cm Part 97 only). The LilyGO TTGO LoRa32 V2.1 was already supported (`lora32_v21`).
+- **TDMA:** slot T = 140 ms, guard G = 5 ms (TX starts 2.5 ms into the slot), N slots per
+  frame (default 8, up to 256). Text packets are 48 bytes (95.5 ms at SF7/125 kHz, 42
+  characters); voice packets are up to 70 bytes (126 ms).
+- **Hopping:** every slot on a new channel, in an order seeded by the net call sign
+  (`set call`, same on every node). 127 channels on 902.3-927.5 MHz; on 70 cm, 10
+  channels on 433.1-434.9 MHz. Worst-case dwell is 378 ms per 20 s on one channel (Part
+  15 limit 400 ms).
+- **Call signs:** each node has its own call sign (`set mycall`, up to 8 characters),
+  shown on every received line, message and the OLED. Packets carry a 1-byte node ID.
+- **Slots:** in managed mode (default) a net manager hands out slots; in static mode a
+  node's slot is its `set id`.
+- **Time:** `set time gps` (PPS), or on a bench one `benchmaster` and the rest `bench`.
+  A master that hears a master with a lower ID steps down to `bench`.
+- **Voice (Heltec V3):** Codec2 push-to-talk at 3200, 2400 (default), 1600 or 1200 bit/s.
+  The talker gets every slot while PTT is held.
+- **Bands:** `set band 915` (Part 15, default), `33cm` or `70cm` (Part 97: needs
+  `set mycall`, sends the call sign as plain ASCII at least every 10 frames).
 
-**0.10.0:** LilyGO T-Beam support: `tbeam` (SX1276, the usual 915 MHz T-Beam) and `tbeam_sx1262` builds, with the built-in GPS and PPS on their default pins. The firmware switches on the T-Beam's power chip (AXP192 on v1.0/1.1, AXP2101 on v1.2) so the radio and GPS get power. `upload_all` also finds boards with WCH CH9102/CH340 USB chips.
-
-**0.9.0:** band setting with Part 97 amateur modes: `set band 915|33cm|70cm`, then `reboot`. 70cm hops over 10 channels, 433.1-434.9 MHz. On 33cm and 70cm the node refuses to transmit until `set mycall` holds your call sign, and it identifies by sending its call sign as plain ASCII (see Amateur bands below).
-
-**0.8.0:** each node has its own call sign: `set mycall KD2ABC-7` (1-8 characters, replaces `set name`, which still works). Received lines, messages, voice, `stats`, `status` and the OLED show the sender's call sign. In static mode a node sends its call every 10 frames (and inside test packets) so the others learn it; in managed mode it goes through JOIN and the directory as names did. The net call (`set call`) still seeds the hop sequence and must match on all nodes. Packets still carry the 1-byte ID, so 0.8.0 talks to 0.7.x (older nodes show as `id N`).
-
-**0.7.3:** two bench masters can now find each other: a master skips about 1 beacon in 8 (never two in a row) to listen, so the 0.7.2 lower-ID rule can kick in; bench nodes warn when they hear beacons from two different masters.
-
-**0.7.2:** only one bench master: a bench master that hears another master with a lower ID switches itself to `time bench` (saved) and prints a notice; the lower ID keeps going and prints a warning. The `status` airtime label now shows the real largest packet (70 bytes).
-
-**0.7.1:** slot timing pulse on GPIO19: the radio releases the S3's native USB pads (GPIO19/20) at startup, not only when audio starts, and the pulse is at least 100 us wide.
-
-**0.7.0:** slot time T is now 140 ms (was 120) and voice packets can carry 64 bytes (70-byte packets, 126 ms on air), so Codec2 3200 works over the air: 8 frames (160 ms of audio) per 140 ms slot. Text messages are still 42 characters. **All nodes must run 0.7.0**, because older firmware uses 120 ms slots and won't line up.
-
-**0.6.4:** `set codec 3200` for the `audio loop codec` test only (too fast for a slot; PTT on air refuses it).
-
-**0.6.3:** voice quality checks: `audio micgain <dB>` (default +12 dB, saved) and `audio loop codec`, which runs the mic through Codec2 encode and decode locally with no radio while PTT is held.
-
-**0.6.2:** PTT on GPIO20: release the S3 native-USB pad so the button press reaches the GPIO input.
-
-**0.6.1:** audio task stack raised to 64 KB (Codec2 overflowed 24 KB); `audio` shows unused stack.
-
-**0.6.0: Codec2 push-to-talk voice.** Hold PTT and talk; every node in the net plays
-it. See "Voice" below. Host-tested with the real Codec2 library, not yet on hardware.
-
-**0.5.1:** `audio gain` goes down to -40 dB, applies to the test tone too, and is saved (default -12 dB).
-
-**0.5.0:** MAX98357A I2S amp output. The amp shares the mic's BCLK (GPIO4) and LRC (GPIO5); DIN on GPIO6. New `audio gain`. `audio mic left|right` no longer restarts the driver.
-
-**0.4.8:** `stats` adds a per-type tx/rx count (text, test, time beacon, net beacon, join, dir, alive) to debug the net manager on the bench.
-
-**0.4.7:** new `pinscan` command: watches the free GPIOs for 3 s and names the one the GPS TX is on. Many pinout cards online show the Heltec V2 (ESP32) labels, which don't match the V3.
-
-**0.4.6:** Heltec V3 GPS input moved to GPIO1; GPS RX is left unwired. Slot debug moved to GPIO19.
-
-**0.4.5:** the `gps` command names the GPS pins actually in use (it still said GPIO34/39 from the LilyGO board).
-
-**0.4.4:** all external pins moved onto the GPIOs Heltec recommends for the V3 (1, 2, 4, 5, 6, 7, 19, 20, 47, 48). Audio out GPIO26 -> GPIO6, PTT GPIO33 -> GPIO20, mic WS back to GPIO5, slot debug -> GPIO1. GPIO26 and 33-38 are flash/SubSPI lines and are now refused by `set gps`.
-
-**0.4.3:** `set gps` refuses GPIO43/44 (USB serial, the terminal) and the boot strapping pins; saved GPS pins on those revert to the defaults at boot. Slot debug output moved from GPIO6 to GPIO38 so GPIO5/6/7 are free for the GPS.
-
-**0.4.2:** startup prints a boot trace (`boot: settings`, `boot: gps`, ...) so a hang shows where it stopped. Hold PRG through reset for safe mode, which skips GPS and audio setup.
-
-**0.4.1:** mic WS moved from GPIO5 to GPIO34 so GPIO5 is free for the GPS, and GPS pins can be set with `set gps`.
-
-**0.4.0:** guard time G = 5 ms, default net call **SF-HAB**, and an audio front end on
-Heltec V3 (INMP441 mic, audio out on GPIO26, PTT on GPIO33). Audio is local only for
-now: loopback, test tone and level meter to check the hardware. Codec2 voice over the
-radio is the next step. A board that already has a call saved keeps it until you type
-`set call SF-HAB`.
-
-**Step 3 (this version): net manager.** Steps 1 and 2 ran on a 3-node Heltec V3.2
-bench (step 2: 0% loss with hopping, timing within 0.5 ms). Step 3 is tested in a
-host simulation with 12 nodes but not yet on hardware.
-
-How a net forms (design doc section 5):
+### How a net forms (managed mode)
 
 1. A node that's synced and hopping **listens** for a manager beacon (`set listen`, default 20 s).
 2. If it hears none, it waits a random 1-5 frames and **starts the net as manager**
    with N = `set n` (default 8). Its beacon goes in frame position 0 of every frame.
-3. Other nodes hear the beacon and **join**: they send a JOIN with their ID and name in
+3. Other nodes hear the beacon and **join**: they send a JOIN with their ID and call sign in
    a random free slot. The manager gives each a short address and one slot, and
    acknowledges in its beacon. The slot map rides in the beacon, 4 entries at a time.
 4. When there are no free slots, the manager **doubles N**, announced 3 frames ahead.
@@ -87,15 +55,11 @@ How a net forms (design doc section 5):
    same slot map, so nobody has to rejoin.
 7. If two managers hear each other, the one with the **lower ID** keeps the role and
    the other rejoins.
-8. **Call signs:** `set mycall` (up to 8 characters, default N-XXXX; `set name` still works). The manager refuses a
-   duplicate and sends the directory in free slots. Messages show the sender's name,
+8. **Call signs:** `set mycall` (up to 8 characters, default N-XXXX; `set name` still
+   works). The manager refuses a duplicate and sends the directory in free slots. Messages show the sender's call sign,
    and `who` lists the net.
 
-`set netmode static` brings back the step 2 behaviour (fixed slot = `set id`, no manager).
-
-Step 2 features still apply: 140 ms slots (120 ms before 0.7.0) with 5 ms guard (TX starts 2.5 ms into the slot), callsign-seeded hopping
-over 127 channels, radio in its own task on core 0, TX latency self-calibration,
-OLED status screen, and `set hop off` for a fixed channel with no slots.
+`set netmode static` gives fixed slots instead (slot = `set id`, no manager).
 
 ## Build and flash
 
@@ -108,8 +72,10 @@ pio device monitor                # open the terminal at 115200 baud
 
 **Flash every board at once (Windows):** plug all boards in, close any serial
 monitors, and double-click `upload_all.bat` (or run `.\upload_all.ps1`). It builds
-once, finds every CP210x board and uploads to each. Use `-Ports COM3,COM5` to pick
-ports, or `-Env lora32_v21` for another board type.
+once, finds every CP210x/CH9102 board and uploads to each. If PowerShell blocks
+`.ps1` scripts, use `.\upload_all.bat` with the same options. Use `-Ports COM3,COM5` to pick
+ports, or `-Env tbeam` (etc.) for another board type. Mixed boards: one run per type,
+with `-Ports`.
 
 **Open a terminal on every board (Windows):** double-click `putty_all.bat`. It opens a
 PuTTY window at 115200 8N1 for each COM port it finds. Edit the `PUTTY` line if putty.exe
@@ -140,12 +106,12 @@ GPIO26 or 33-38 (flash), GPIO0, 3, 45 or 46 (boot strapping), or RST.
 
 ## Wiring the GPS
 
-| GPS pin | Heltec V3 | LilyGO V2.1 | Heltec V2 |
-|---------|-----------|-------------|-----------|
-| TX      | GPIO1     | GPIO34      | GPIO23    |
-| RX      | not wired | GPIO4       | GPIO17    |
-| PPS     | GPIO7     | GPIO39      | GPIO39    |
-| VCC/GND | 3.3 V/GND | 3.3 V/GND   | 3.3 V/GND |
+| GPS pin | Heltec V3 | LilyGO V2.1 | Heltec V2 | T-Beam | XIAO S3 | E22 + DevKitC |
+|---------|-----------|-------------|-----------|--------|---------|---------------|
+| TX      | GPIO1     | GPIO34      | GPIO23    | built in (34) | GPIO44 (D7) | GPIO16 |
+| RX      | not wired | GPIO4       | GPIO17    | built in (12) | GPIO43 (D6) | GPIO17 |
+| PPS     | GPIO7     | GPIO39      | GPIO39    | built in (37) | GPIO1 (D0) | GPIO4 |
+| VCC/GND | 3.3 V/GND | 3.3 V/GND   | 3.3 V/GND | -      | 3.3 V/GND | 3.3 V/GND |
 
 These avoid the pins used by each board's radio, OLED, USB and SD card.
 If your GPS is wired differently, set the pins from the terminal and reboot, for example
@@ -304,7 +270,7 @@ gps                  GPS time, fix, satellites, PPS
 text                 enter text mode (type exit or /exit to leave, or press RST)
 test on|off          ping in every own slot (hop on) or every interval (hop off)
 stats [reset]        per-node packet counts, loss, RSSI, time error
-who                  nodes on the net: name, address, slot, role, last heard
+who                  nodes on the net: call sign, address, slot, role, last heard
 audio                mic level, PTT state, audio test status
 audio loop on|off|ptt  mic to speaker: always, off, or only while PTT is held
 audio loop codec       while PTT is held: mic -> Codec2 -> speaker, no radio
@@ -315,11 +281,12 @@ audio meter on|off   print the mic level twice a second
 audio mic left|right I2S channel for the mic (L/R to GND = left)
 set                  show all current settings
 set call <CALL>      net call sign (all nodes in a net must match)
+set band <band>      915 (Part 15, default) | 33cm | 70cm (Part 97), reboot to apply
 set mycall <CALL>    this node's own call sign, 1-8 characters, unique on the net
 set netmode <mode>   managed (default) | static
 set listen <s>       how long to listen for a manager before starting a net
 set n <2-256>        starting N if this node starts the net (static mode: N for all)
-set id <0..N-1>      static mode only: node ID = slot
+set id <0..N-1>      static mode only: node ID = slot (unique per node)
 set hop on|off       TDMA + hopping (default on; needs bench or gps time)
 set ch <0-126>       fixed channel when hop is off; also the bench sync channel
 set power <dBm>      TX power, 2-17 (SX1276) or 2-22 (SX1262), default 2
@@ -347,7 +314,7 @@ cause a rejoin in static mode.
    and the others print "Net: joining" and then "Net: member".
 4. `who` on any board lists the net with names, addresses, slots, manager and deputies.
    `status` shows this node's role, address, N and slot position.
-5. `text` on any board: messages show up as `[Base2] hello` on the others.
+5. `text` on any board: messages show up as `[KD2ABC] hello` on the others.
 6. `test on` everywhere, then `stats`: loss near 0, as in step 2.
 7. Failover: unplug the manager. Within about 3 frames (3 s at N = 8), deputy 1 prints
    "taking over as manager" and traffic carries on. About 30 frames later the old
@@ -357,13 +324,15 @@ cause a rejoin in static mode.
 
 The bench time master and the net manager don't have to be the same board.
 
-**Bench sync slots:** in bench time mode, every 32nd slot (3.84 s) all nodes
+**Bench sync slots:** in bench time mode, every 32nd slot (4.48 s) all nodes
 meet on the fixed channel (`set ch`, default 63) and the master sends its time
-beacon there. That is about 0.2 s per 20 s on that channel. GPS mode has no
+beacon there (it skips about 1 in 8 to listen for a second master). Keep exactly one
+`benchmaster`; bench nodes warn if they hear two. GPS mode has no
 sync slots and hops on every slot.
 
 **Scope check (optional):** each board pulses a spare GPIO at every slot start
-(high while retuning). Heltec V3: GPIO1, LilyGO V2.1: GPIO12, Heltec V2: GPIO13.
+(high while retuning, at least 100 us). Heltec V3: GPIO19, LilyGO V2.1: GPIO12,
+Heltec V2: GPIO13, T-Beam: GPIO25, XIAO: GPIO2, E22 DevKitC: GPIO25.
 On two boards the pulses should line up within about 1 ms.
 
 Keep power at 2 dBm and boards a metre or more apart so receivers don't saturate.
@@ -391,9 +360,67 @@ src/terminal.*     serial terminal
 src/display.*      OLED status screen
 src/audio.*        INMP441 I2S mic, MAX98357A I2S out (or sigma-delta), PTT, audio tests
 src/voice.*        Codec2 push-to-talk: encode, floor control, jitter buffer, decode
-src/net.*          net manager: listen, join, slot map, N growth, names, failover
+src/net.*          net manager: listen, join, slot map, N growth, call signs, failover
+src/pmu.*          T-Beam power chip (AXP192/AXP2101): powers the radio and GPS
 test/host/         host test for the hop sequence:
                    g++ -std=c++17 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
                    names, failover, two nets merging); see sim_main.cpp for the build
 ```
+
+## Version history
+
+**0.11.0:** more boards: Seeed XIAO ESP32-S3 + Wio-SX1262 (`xiao_s3_wio`) and an Ebyte E22-400M22S wired to an ESP32 DevKitC (`e22_400m_esp32`, 70cm Part 97 only). The LilyGO TTGO LoRa32 V2.1 was already supported (`lora32_v21`).
+
+**0.10.0:** LilyGO T-Beam support: `tbeam` (SX1276, the usual 915 MHz T-Beam) and `tbeam_sx1262` builds, with the built-in GPS and PPS on their default pins. The firmware switches on the T-Beam's power chip (AXP192 on v1.0/1.1, AXP2101 on v1.2) so the radio and GPS get power. `upload_all` also finds boards with WCH CH9102/CH340 USB chips.
+
+**0.9.0:** band setting with Part 97 amateur modes: `set band 915|33cm|70cm`, then `reboot`. 70cm hops over 10 channels, 433.1-434.9 MHz. On 33cm and 70cm the node refuses to transmit until `set mycall` holds your call sign, and it identifies by sending its call sign as plain ASCII (see Amateur bands below).
+
+**0.8.0:** each node has its own call sign: `set mycall KD2ABC-7` (1-8 characters, replaces `set name`, which still works). Received lines, messages, voice, `stats`, `status` and the OLED show the sender's call sign. In static mode a node sends its call every 10 frames (and inside test packets) so the others learn it; in managed mode it goes through JOIN and the directory as names did. The net call (`set call`) still seeds the hop sequence and must match on all nodes. Packets still carry the 1-byte ID, so 0.8.0 talks to 0.7.x (older nodes show as `id N`).
+
+**0.7.3:** two bench masters can now find each other: a master skips about 1 beacon in 8 (never two in a row) to listen, so the 0.7.2 lower-ID rule can kick in; bench nodes warn when they hear beacons from two different masters.
+
+**0.7.2:** only one bench master: a bench master that hears another master with a lower ID switches itself to `time bench` (saved) and prints a notice; the lower ID keeps going and prints a warning. The `status` airtime label now shows the real largest packet (70 bytes).
+
+**0.7.1:** slot timing pulse on GPIO19: the radio releases the S3's native USB pads (GPIO19/20) at startup, not only when audio starts, and the pulse is at least 100 us wide.
+
+**0.7.0:** slot time T is now 140 ms (was 120) and voice packets can carry 64 bytes (70-byte packets, 126 ms on air), so Codec2 3200 works over the air: 8 frames (160 ms of audio) per 140 ms slot. Text messages are still 42 characters. **All nodes must run 0.7.0**, because older firmware uses 120 ms slots and won't line up.
+
+**0.6.4:** `set codec 3200` for the `audio loop codec` test only (too fast for a slot; PTT on air refuses it).
+
+**0.6.3:** voice quality checks: `audio micgain <dB>` (default +12 dB, saved) and `audio loop codec`, which runs the mic through Codec2 encode and decode locally with no radio while PTT is held.
+
+**0.6.2:** PTT on GPIO20: release the S3 native-USB pad so the button press reaches the GPIO input.
+
+**0.6.1:** audio task stack raised to 64 KB (Codec2 overflowed 24 KB); `audio` shows unused stack.
+
+**0.6.0: Codec2 push-to-talk voice.** Hold PTT and talk; every node in the net plays
+it. See "Voice" below. Host-tested with the real Codec2 library, not yet on hardware.
+
+**0.5.1:** `audio gain` goes down to -40 dB, applies to the test tone too, and is saved (default -12 dB).
+
+**0.5.0:** MAX98357A I2S amp output. The amp shares the mic's BCLK (GPIO4) and LRC (GPIO5); DIN on GPIO6. New `audio gain`. `audio mic left|right` no longer restarts the driver.
+
+**0.4.8:** `stats` adds a per-type tx/rx count (text, test, time beacon, net beacon, join, dir, alive) to debug the net manager on the bench.
+
+**0.4.7:** new `pinscan` command: watches the free GPIOs for 3 s and names the one the GPS TX is on. Many pinout cards online show the Heltec V2 (ESP32) labels, which don't match the V3.
+
+**0.4.6:** Heltec V3 GPS input moved to GPIO1; GPS RX is left unwired. Slot debug moved to GPIO19.
+
+**0.4.5:** the `gps` command names the GPS pins actually in use (it still said GPIO34/39 from the LilyGO board).
+
+**0.4.4:** all external pins moved onto the GPIOs Heltec recommends for the V3 (1, 2, 4, 5, 6, 7, 19, 20, 47, 48). Audio out GPIO26 -> GPIO6, PTT GPIO33 -> GPIO20, mic WS back to GPIO5, slot debug -> GPIO1. GPIO26 and 33-38 are flash/SubSPI lines and are now refused by `set gps`.
+
+**0.4.3:** `set gps` refuses GPIO43/44 (USB serial, the terminal) and the boot strapping pins; saved GPS pins on those revert to the defaults at boot. Slot debug output moved from GPIO6 to GPIO38 so GPIO5/6/7 are free for the GPS.
+
+**0.4.2:** startup prints a boot trace (`boot: settings`, `boot: gps`, ...) so a hang shows where it stopped. Hold PRG through reset for safe mode, which skips GPS and audio setup.
+
+**0.4.1:** mic WS moved from GPIO5 to GPIO34 so GPIO5 is free for the GPS, and GPS pins can be set with `set gps`.
+
+**0.4.0:** guard time G = 5 ms, default net call **SF-HAB**, and an audio front end on
+Heltec V3 (INMP441 mic, audio out on GPIO26, PTT on GPIO33). Audio is local only for
+now: loopback, test tone and level meter to check the hardware. Codec2 voice over the
+radio is the next step. A board that already has a call saved keeps it until you type
+`set call SF-HAB`.
+
+**Step 3 (0.3.0): net manager.** Steps 1 and 2 ran on a 3-node Heltec V3.2 bench (step 2: 0% loss with hopping, timing within 0.5 ms).
