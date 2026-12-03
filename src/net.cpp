@@ -13,7 +13,7 @@ namespace net {
 // Constants
 
 static const uint8_t OWNER_FREE = 0xFF;
-static const int MAX_DIR = 64;
+static const int MAX_DIR = 256;  // one entry per possible slot owner (N can reach 256)
 static const int ENTRIES_PER_CHUNK = 4;
 static const uint32_t SILENT_FRAMES = 30;      // manager frees a node after this
 static const uint32_t ALIVE_FRAMES = 10;       // idle member keepalive period
@@ -56,6 +56,7 @@ struct Schedule {
   uint8_t owner[256];  // owner short address per frame position
   uint8_t beacon[PKT_MAX_LEN];
   uint8_t beaconLen;
+  bool skipBeacon;     // manager listens instead of beaconing this frame
   int64_t schedSlot;   // one-shot packet (JOIN or DIRECTORY) for this slot
   uint8_t sched[PKT_MAX_LEN];
   uint8_t schedLen;
@@ -210,6 +211,7 @@ static void resetSchedule() {
   s_sch.nextN = 0;
   s_sch.beaconLen = 0;
   s_sch.schedLen = 0;
+  s_sch.skipBeacon = false;
   memset(s_sch.owner, OWNER_FREE, sizeof(s_sch.owner));
   portEXIT_CRITICAL(&s_mux);
   s_haveMap = false;
@@ -219,6 +221,7 @@ static void resetSchedule() {
 static void startListening() {
   resetSchedule();
   s_missedBeacons = 0;
+  s_mgrId = 0;
   s_lastFrame = -1;
   s_listenUntilMs = millis() + (uint32_t)g_settings.listenSec * 1000;
   s_claimAtMs = 0;
@@ -256,8 +259,10 @@ static void becomeManager(bool keepMap) {
   portENTER_CRITICAL(&s_mux);
   if (!keepMap || !s_sch.active) {
     s_sch.n = g_settings.slots < N_MIN ? N_MIN : g_settings.slots;
+    // Random start, so two nodes that claim the net in the same slot still put
+    // their beacons (position 0) in different slots and hear each other.
     // S0 odd keeps the bench sync slot (every 32nd) off position 0 for even N.
-    int64_t s0 = s + 2;
+    int64_t s0 = s + 2 + random(0, s_sch.n);
     if ((s0 & 1) == 0) s0++;
     s_sch.s0 = s0;
     s_sch.nextN = 0;
@@ -283,13 +288,17 @@ static void becomeManager(bool keepMap) {
     for (auto& e : s_dir) e.lastHeardFrame = s_frameCount;
   }
   if (me == ADDR_NONE) {
-    // Take address 1 and position 1 if free, otherwise the first free ones.
+    // Take address 1 if free, and a random free position: two nodes that start
+    // a net together then send their own-slot beacon copies in different slots.
     me = 1;
     while (dirByAddr(me) && me < 254) me++;
     portENTER_CRITICAL(&s_mux);
     s_sch.myAddr = me;
-    for (int p = 1; p < s_sch.n; p++)
+    int start = s_sch.n > 1 ? (int)random(1, s_sch.n) : 1;
+    for (int k = 0; k < s_sch.n - 1; k++) {
+      int p = 1 + (start - 1 + k) % (s_sch.n - 1);
       if (s_sch.owner[p] == OWNER_FREE) { s_sch.owner[p] = me; break; }
+    }
     portEXIT_CRITICAL(&s_mux);
   }
   dirUpsert(s_permId, me, g_settings.name);
@@ -297,6 +306,18 @@ static void becomeManager(bool keepMap) {
   s_missedBeacons = 0;
   s_ackCount = 0;
   setRole(Role::Manager);
+}
+
+// Grow N (doubling) at a frame boundary N_CHANGE_LEAD frames ahead.
+static void managerGrow() {
+  portENTER_CRITICAL(&s_mux);
+  if (!s_sch.nextN && s_sch.n < N_MAX) {
+    int64_t s = nowSlot();
+    int64_t frames = (s - s_sch.s0) / s_sch.n + 1 + N_CHANGE_LEAD;
+    s_sch.nextS0 = s_sch.s0 + frames * s_sch.n;
+    s_sch.nextN = (uint16_t)(s_sch.n * 2 > N_MAX ? N_MAX : s_sch.n * 2);
+  }
+  portEXIT_CRITICAL(&s_mux);
 }
 
 static void managerAllocate(uint32_t permId, const char* name) {
@@ -321,15 +342,7 @@ static void managerAllocate(uint32_t permId, const char* name) {
   portEXIT_CRITICAL(&s_mux);
 
   if (!hasSlot && freeP < 0) {
-    // Net full: grow N (doubling) at a frame boundary N_CHANGE_LEAD frames ahead.
-    portENTER_CRITICAL(&s_mux);
-    if (!s_sch.nextN && s_sch.n < N_MAX) {
-      int64_t s = nowSlot();
-      int64_t frames = (s - s_sch.s0) / s_sch.n + 1 + N_CHANGE_LEAD;
-      s_sch.nextS0 = s_sch.s0 + frames * s_sch.n;
-      s_sch.nextN = (uint16_t)(s_sch.n * 2 > N_MAX ? N_MAX : s_sch.n * 2);
-    }
-    portEXIT_CRITICAL(&s_mux);
+    managerGrow();
     terminal::printAsync("* Net full, growing N at the next change (node will retry)");
     return;
   }
@@ -343,7 +356,16 @@ static void managerAllocate(uint32_t permId, const char* name) {
     portEXIT_CRITICAL(&s_mux);
   }
   DirEntry* e = dirUpsert(permId, addr, name);
-  if (e) e->lastHeardFrame = s_frameCount;
+  if (!e) {  // directory full: don't hand out a slot that could never be reclaimed
+    if (!hasSlot) {
+      portENTER_CRITICAL(&s_mux);
+      s_sch.owner[freeP] = OWNER_FREE;
+      portEXIT_CRITICAL(&s_mux);
+    }
+    terminal::printAsync("* Directory full, %s not admitted", name[0] ? name : "node");
+    return;
+  }
+  e->lastHeardFrame = s_frameCount;
   s_mapVer++;
   bool queued = false;
   for (int i = 0; i < s_ackCount; i++)
@@ -485,8 +507,26 @@ static void managerOnFrame() {
   DirEntry* me = dirFind(s_permId);
   if (me) { me->lastHeardFrame = s_frameCount; me->lastHeardMs = millis(); }
   managerReclaim();
+  // JOIN requests go out in free slots, so a net with none left can't hear new
+  // nodes asking in. Grow before that happens.
+  int freeCount = 0;
+  portENTER_CRITICAL(&s_mux);
+  for (int p = 1; p < s_sch.n; p++)
+    if (s_sch.owner[p] == OWNER_FREE) freeCount++;
+  portEXIT_CRITICAL(&s_mux);
+  if (freeCount == 0) managerGrow();
   managerPickDeputies();
   managerBuildBeacon();
+  // Two managers whose beacons land in the same slot can never hear each other
+  // (half duplex). Listen instead of beaconing in about 1 frame in 8, never two
+  // in a row (deputies take over after 3 missed beacons), so the lower-ID rule
+  // in onBeacon gets a chance to run.
+  static bool skippedLast = false;
+  bool skip = !skippedLast && random(0, 8) == 0;
+  skippedLast = skip;
+  portENTER_CRITICAL(&s_mux);
+  s_sch.skipBeacon = skip;
+  portEXIT_CRITICAL(&s_mux);
   if (s_frameCount % 2 == 0) managerSendDirectory();
 }
 
@@ -559,13 +599,38 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
 
   int64_t ref = slot >= 0 ? slot : nowSlot();
   uint16_t n = get16(p + B_N);
-  if (n < 2) return;
+  uint16_t nextN = get16(p + B_NEXTN);
+  // The slot map and its users index owner[256] by position: never accept more.
+  if (n < 2 || n > N_MAX || (nextN && (nextN < 2 || nextN > N_MAX))) return;
+
+  // Once we follow a manager, ignore other managers while ours is still heard,
+  // unless the other one has a lower ID (it wins, and ours will step down).
+  bool newMgr = s_mgrId && mgrId != s_mgrId && (s_role == Role::Member || s_role == Role::Joining);
+  if (newMgr && mgrId > s_mgrId && s_missedBeacons < MISSED_PER_DEPUTY) return;
+  if (newMgr) {
+    bool deputy = false;  // a deputy taking over keeps the old map: no rejoin
+    for (int k = 0; k < 3; k++)
+      if (s_deputies[k] == src && src != ADDR_NONE) deputy = true;
+    if (!deputy) {
+      terminal::printAsync("* Following net manager %08lX now, rejoining", (unsigned long)mgrId);
+      portENTER_CRITICAL(&s_mux);
+      s_sch.myAddr = ADDR_NONE;
+      memset(s_sch.owner, OWNER_FREE, sizeof(s_sch.owner));
+      portEXIT_CRITICAL(&s_mux);
+      s_haveMap = false;
+      s_pendChunks = 0;
+      s_mapVer = 0;
+      setRole(Role::Joining);
+      s_joinNextFrame = s_frameCount;
+      s_nameRejected = false;
+    }
+  }
   portENTER_CRITICAL(&s_mux);
   s_sch.active = true;
   s_sch.manager = false;
   s_sch.n = n;
   s_sch.s0 = fromLow32(get32(p + B_S0), ref);
-  s_sch.nextN = get16(p + B_NEXTN);
+  s_sch.nextN = nextN;
   s_sch.nextS0 = fromLow32(get32(p + B_NEXTS0), ref);
   portEXIT_CRITICAL(&s_mux);
 
@@ -649,6 +714,9 @@ void begin() {
   if (!g_settings.name[0]) snprintf(g_settings.name, sizeof(g_settings.name), "N-%04X", (unsigned)(s_permId & 0xFFFF));
   memset(&s_sch, 0, sizeof(s_sch));
   memset(s_sch.owner, OWNER_FREE, sizeof(s_sch.owner));
+  memset(s_dir, 0, sizeof(s_dir));
+  s_role = Role::Off;
+  s_mgrId = 0;
   s_sch.myAddr = ADDR_NONE;
   s_sch.schedSlot = -1;
 }
@@ -743,6 +811,9 @@ void onPacket(uint8_t type, uint8_t src, const uint8_t* p, size_t plen, int64_t 
       }
       break;
     case PKT_DIR:
+      // Only our own manager's directory counts. A manager ignores other
+      // managers' directories (their addresses would clash with ours).
+      if (s_role == Role::Manager || src != s_mgrAddr) break;
       for (size_t k = 0; k + 13 <= plen; k += 13) {
         char name[9];
         memcpy(name, p + k + 5, 8);
@@ -773,7 +844,7 @@ SlotUse planSlot(int64_t s, uint8_t* buf, size_t max, size_t& len) {
     } else {
       int pos = positionLocked(s);
       if (pos == 0) {
-        if (s_sch.manager && s_sch.beaconLen && s_sch.beaconLen <= max) {
+        if (s_sch.manager && !s_sch.skipBeacon && s_sch.beaconLen && s_sch.beaconLen <= max) {
           memcpy(buf, s_sch.beacon, s_sch.beaconLen);
           len = s_sch.beaconLen;
           use = SlotUse::Beacon;
@@ -791,6 +862,21 @@ SlotUse planSlot(int64_t s, uint8_t* buf, size_t max, size_t& len) {
   }
   portEXIT_CRITICAL(&s_mux);
   return use;
+}
+
+size_t managerOwnSlotBeacon(int64_t s, uint8_t* buf, size_t max) {
+  size_t len = 0;
+  portENTER_CRITICAL(&s_mux);
+  if (s_sch.active && s_sch.manager && !s_sch.staticMode && s_sch.beaconLen && s_sch.beaconLen <= max && s_sch.n) {
+    int pos = positionLocked(s);
+    int64_t frame = s - pos;
+    if (pos > 0 && ((frame / s_sch.n) & 1) == 0) {
+      memcpy(buf, s_sch.beacon, s_sch.beaconLen);
+      len = s_sch.beaconLen;
+    }
+  }
+  portEXIT_CRITICAL(&s_mux);
+  return len;
 }
 
 Role role() { return s_role; }

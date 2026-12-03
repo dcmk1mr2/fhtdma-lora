@@ -2,11 +2,11 @@
 #include <Arduino.h>
 #include "config.h"
 
-// 6-byte header, then up to 42 bytes of payload (48 bytes on air max).
+// 6-byte header, then up to 42 bytes of text or 64 bytes of voice (70 bytes on air max).
 //   [0] version (2 bits) | type (6 bits)
 //   [1] net tag (first byte of SHA-256 of the net call sign)
 //   [2] source node id
-//   [3] flags (reserved, 0)
+//   [3] flags (voice: Codec2 mode << 4 | frame count; otherwise 0)
 //   [4..5] sequence number, little endian
 
 #define PKT_VERSION 1
@@ -18,7 +18,7 @@ enum PktType : uint8_t {
   PKT_NET = 4,     // net manager beacon in slot 0: N, S0, slot map chunk, deputies, join ack
   PKT_JOIN = 5,    // join request in a free slot: permanent ID, name (src = 0xFF)
   PKT_DIR = 6,     // directory: up to 3 x (permanent ID, short address, name)
-  PKT_ALIVE = 7,   // header-only keepalive from an idle member
+  PKT_ALIVE = 7,   // keepalive / station ID: payload = 8-byte call sign
   PKT_VOICE = 8,   // Codec2 voice: header flags = mode<<4 | frames, payload = frames (floor mode)
 };
 

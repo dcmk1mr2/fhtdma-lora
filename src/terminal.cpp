@@ -203,6 +203,9 @@ static void cmdSet(char* key, char* val, bool extra) {
     strlcpy(g_settings.name, val, sizeof(g_settings.name));
     for (char* q = g_settings.name; *q; q++) *q = toupper(*q);
     net::nameChanged();  // manager renames itself in place; a member rejoins with the new name
+    if (bandIsHam(g_settings.band) && !looksLikeCall(g_settings.name))
+      Serial.printf("note: %s doesn't look like a call sign (e.g. W6MRR or KD2ABC-7); on %s this node won't transmit\r\n",
+                    g_settings.name, bandName(g_settings.band));
   } else if (!strcasecmp(key, "netmode")) {
     if (!strcasecmp(val, "managed")) g_settings.netMode = NetMode::Managed;
     else if (!strcasecmp(val, "static")) g_settings.netMode = NetMode::Static;
@@ -306,6 +309,8 @@ static void cmdSet(char* key, char* val, bool extra) {
     }
     g_settings.timeMode = m;
     timebase::reset();
+    if (m == TimeMode::Local && !bandIsHam(g_settings.band))
+      Serial.print("note: local time on the 915 band is receive only (no fixed-channel transmit under Part 15.247)\r\n");
     rejoin = true;
   } else {
     Serial.printf("unknown setting '%s'\r\n", key);

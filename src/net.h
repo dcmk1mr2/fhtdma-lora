@@ -34,6 +34,9 @@ enum class SlotUse { None, Own, Beacon, Scheduled };
 // Decide what this node does in absolute slot s. For Beacon and Scheduled,
 // the packet to send is copied into buf/len.
 SlotUse planSlot(int64_t s, uint8_t* buf, size_t max, size_t& len);
+// Idle own slot of a manager: a copy of its beacon every 2nd frame (else 0).
+// Managers whose position-0 beacons collide still hear each other here.
+size_t managerOwnSlotBeacon(int64_t s, uint8_t* buf, size_t max);
 
 // --- Status ---
 Role role();

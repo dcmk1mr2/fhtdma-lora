@@ -14,7 +14,8 @@ int64_t toNetwork(int64_t local);  // convert a local timestamp
 
 bool synced();
 uint32_t syncAgeMs();
-int64_t lastCorrectionUs();        // size of the last clock step (sync error)
+int64_t lastCorrectionUs();        // last sync error against the predicted time
+int32_t ratePpb();                 // learned crystal rate error (ppb), used between syncs
 
 // Called by the bench beacon receiver: remoteUs is the master's time at
 // the moment the packet finished, localUs is our RX-done timestamp.

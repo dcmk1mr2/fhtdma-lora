@@ -15,6 +15,7 @@
 #include "settings.h"
 #include "terminal.h"
 #include "timebase.h"
+#include "wdt.h"
 
 // Boot trace: each step prints before it runs, so a hang shows where it stopped.
 static void step(const char* what) {
@@ -51,6 +52,7 @@ void setup() {
     Serial.flush();
     gps::begin();
   }
+  wdt::begin();
   step("radio");
   if (!radio::begin()) {
     Serial.print("Radio not found. Check the board type and LoRa pins in include/config.h.\r\n");
@@ -67,6 +69,7 @@ void setup() {
   }
   step("done");
   terminal::begin();
+  enableLoopWDT();  // loop() must come round within WDT_TIMEOUT_S (wdt.h)
 }
 
 void loop() {

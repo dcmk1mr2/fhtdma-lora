@@ -3,6 +3,7 @@
 #include <ctype.h>
 
 #ifdef ARDUINO
+#include <freertos/FreeRTOS.h>
 #include <mbedtls/sha256.h>
 #else
 #include "sha256_host.h"  // test builds only
@@ -10,7 +11,21 @@
 
 namespace hopseq {
 
-static uint8_t s_key[16];
+// setKey runs on the main loop (core 1) while channel() runs in the radio task
+// (core 0). The new key goes into s_newKey under a lock; channel() picks it up
+// and rebuilds its own copy, so a half-written key never gets cached.
+#ifdef ARDUINO
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+#define KEY_LOCK() portENTER_CRITICAL(&s_mux)
+#define KEY_UNLOCK() portEXIT_CRITICAL(&s_mux)
+#else
+#define KEY_LOCK()
+#define KEY_UNLOCK()
+#endif
+static uint8_t s_newKey[16];
+static volatile uint32_t s_keyGen = 0;
+static uint32_t s_usedGen = 0;
+static uint8_t s_key[16];  // channel()'s copy
 static uint8_t s_perm[M];
 static int64_t s_cachedEpoch = -1;
 
@@ -101,12 +116,21 @@ void keyFromCall(const char* call, uint8_t key[16]) {
 }
 
 void setKey(const uint8_t key[16]) {
-  memcpy(s_key, key, 16);
-  s_cachedEpoch = -1;
+  KEY_LOCK();
+  memcpy(s_newKey, key, 16);
+  s_keyGen = s_keyGen + 1;
+  KEY_UNLOCK();
 }
 
 uint8_t channel(int64_t slot, uint8_t net) {
   if (slot < 0) slot = 0;
+  if (s_keyGen != s_usedGen) {
+    KEY_LOCK();
+    memcpy(s_key, s_newKey, 16);
+    s_usedGen = s_keyGen;
+    KEY_UNLOCK();
+    s_cachedEpoch = -1;
+  }
   int64_t epoch = slot / M;
   if (epoch != s_cachedEpoch) {
     permutation(s_key, (uint32_t)epoch, s_perm);

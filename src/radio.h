@@ -7,11 +7,12 @@
 // hop channel for that slot and listens. In slots this node owns
 // (slot mod N == node id) it transmits G/2 = 5 ms after slot start: first a
 // queued packet, otherwise whatever the slot filler supplies (test pings).
-// In bench time mode, every SYNC_PERIOD-th slot is a sync slot on the fixed
-// channel, where the bench master sends its time beacon.
+// In bench time mode, every SYNC_PERIOD-th slot, plus the slot in each 127-slot
+// epoch that hops to the fixed channel, is a sync slot where the bench master
+// sends its time beacon. Unsynced nodes listen on the fixed channel.
 //
-// Hop off, or time not synced: stays on the fixed channel, sends queued
-// packets whenever the radio is free (step 1 behaviour).
+// Hop off, or local time: stays on the fixed channel and sends queued packets
+// whenever the radio is free, on the amateur bands only (not 915).
 namespace radio {
 
 struct RxInfo {
@@ -24,7 +25,7 @@ struct RxInfo {
 
 using RxHandler = void (*)(const uint8_t* data, size_t len, const RxInfo& info);
 
-enum class SlotKind { Own, Sync };
+enum class SlotKind { Own, Sync, Id };  // Id: station ID packet (slot = -1 when unslotted)
 // Called from the radio task when a slot has nothing queued. Fill buf and
 // return its length (0 = stay silent). Set stampOffset to the byte offset of
 // an int64 time stamp to be filled in at transmit time, or leave it -1.
@@ -44,6 +45,7 @@ bool setChannel(uint8_t ch);  // fixed / sync channel
 bool setPower(int8_t dbm);
 float channelMHz(uint8_t ch);
 bool txBlockedNoCall();  // ham band and no `set mycall`: radio refuses to transmit
+bool txBlockedUnslotted();  // 915 band with hop off or local time: no fixed-channel transmit
 uint32_t airtimeUs(size_t len);
 
 bool hopping();             // currently running the TDMA/hop schedule

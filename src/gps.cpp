@@ -47,8 +47,9 @@ void loop() {
   }
 
   // u-blox sends the NMEA time for second S shortly after the PPS edge at S.
-  // Pair each new PPS edge with the next valid time sentence.
-  if (s_gps.time.isUpdated() && s_gps.time.isValid() && s_gps.date.isValid()) {
+  // Pair each new PPS edge with the next RMC sentence: only RMC carries the
+  // date, so a GGA time just after midnight can't pair with yesterday's date.
+  if (s_gps.time.isUpdated() && s_gps.date.isUpdated() && s_gps.time.isValid() && s_gps.date.isValid()) {
     noInterrupts();
     uint32_t count = s_ppsCount;
     int64_t ppsLocal = s_ppsLocalUs;

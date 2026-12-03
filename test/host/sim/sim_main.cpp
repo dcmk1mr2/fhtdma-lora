@@ -1,8 +1,8 @@
 // Host simulation of the net manager: several nodes share a perfect channel
-// (one transmitter per slot is heard by everyone, two or more collide).
+// (one transmitter per slot is heard by everyone else, two or more collide; half duplex).
 // Build and run from this folder:
 //   for f in node_*.cpp sim_main.cpp ../../../src/packet.cpp; do g++ -std=gnu++17 -I. -I../../../include -c $f; done
-//   g++ *.o -o sim && ./sim
+//   g++ *.o -o sim && ./sim        (SIM_QUIET=1 for results only, SIM_SEED=n for other random runs)
 #include "Arduino.h"
 #include "simapi.h"
 #include "../../../src/packet.h"
@@ -59,9 +59,12 @@ static void runUntil(double sec) {
     for (int i = 0; i < NN; i++) {
       if (!alive[i]) continue;
       int use = apis[i]->plan(s, buf[i], len[i]);
-      if (use == 1) {  // own slot: send a keepalive-sized packet, like an idle member
-        PktHeader h = {PKT_ALIVE, 0x5A, apis[i]->addr(), 0, 0};
-        len[i] = pktEncode(h, nullptr, 0, buf[i], PKT_MAX_LEN);
+      if (use == 1) {  // own slot: manager's beacon copy (app.cpp), else a keepalive-sized packet
+        len[i] = apis[i]->ownBeacon(s, buf[i]);
+        if (!len[i]) {
+          PktHeader h = {PKT_ALIVE, 0x5A, apis[i]->addr(), 0, 0};
+          len[i] = pktEncode(h, nullptr, 0, buf[i], PKT_MAX_LEN);
+        }
       }
       if (use != 0 && len[i] > 0) tx.push_back(i);
     }
@@ -69,6 +72,9 @@ static void runUntil(double sec) {
     g_simTimeUs = s * T + 100000;
     for (int r = 0; r < NN; r++) {
       if (!alive[r]) continue;
+      bool txing = false;  // half duplex: a transmitter hears nothing in its own slot
+      for (int t : tx) if (t == r) txing = true;
+      if (txing) continue;
       int heard = -1, count = 0;
       for (int t : tx) if (t != r && group[t] == group[r]) { heard = t; count++; }
       if (count > 1) { collisions++; continue; }
@@ -106,7 +112,7 @@ static int checkNet(const char* when, std::vector<int> expectMembers, int expect
 }
 
 int main() {
-  srand(7);
+  srand(getenv("SIM_SEED") ? atoi(getenv("SIM_SEED")) : 7);
   for (int i = 0; i < NN; i++) {
     apis[i]->init(0x10000000ULL * (i + 1) + 0x1234, names[i], 8);
     alive[i] = false;
@@ -159,6 +165,39 @@ int main() {
   for (int i : side) group[i] = 0;  // groups meet again
   runUntil(400);
   checkNet("after merge", {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, winner);
+
+  printf("== 6. Deputy misses beacons while the manager is still alive\n");
+  {
+    std::vector<int> all;
+    for (int i = 1; i < NN; i++) all.push_back(i);
+    int mgr = checkNet("before", all, -1);
+    // The node that joined first after the manager is deputy 1; make every non-manager deaf
+    // in turn would be slow, so deafen all members except one listener for ~7 frames.
+    for (int i : all) if (i != mgr) group[i] = 3 + i;  // each alone: hears nobody
+    runUntil(g_simTimeUs / 1e6 / (T / 120000.0) + 7 * apis[mgr]->n() * 0.12);
+    for (int i : all) group[i] = 0;
+    runUntil(g_simTimeUs / 1e6 / (T / 120000.0) + 120);
+    checkNet("after deaf spell", all, -1);
+  }
+
+  printf("== 7. Fresh nodes power up in the same slot (20 trials)\n");
+  for (int i = 0; i < NN; i++) alive[i] = false;
+  for (int trial = 0; trial < 20; trial++) {
+    std::vector<int> grp = {0, 1, 2};
+    for (int i : grp) {
+      apis[i]->init(0x10000000ULL * (i + 1) + 0x1234 + trial, names[i], 8);
+      apis[i]->rename(names[i]);  // back to role Off
+      group[i] = 100 + trial;
+      alive[i] = true;
+    }
+    runUntil(g_simTimeUs / 1e6 / (T / 120000.0) + 90);
+    char lbl[32];
+    snprintf(lbl, sizeof(lbl), "trial %d", trial);
+    bool quiet = g_simVerbose;
+    checkNet(lbl, grp, -1);
+    (void)quiet;
+    for (int i : grp) alive[i] = false;
+  }
 
   printf("collisions (two senders in one slot): %u\n", collisions);
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");

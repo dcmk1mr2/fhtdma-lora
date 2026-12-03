@@ -60,7 +60,8 @@ const char* bandName(Band b);
 bool parseBand(const char* s, Band& out);
 inline bool bandIsHam(Band b) { return b == Band::Ham33 || b == Band::Ham70; }
 // Part 97 needs the operator's call sign: the default N-XXXX name doesn't count.
-bool myCallIsSet();
+bool myCallIsSet();          // mycall is set and has the shape of an amateur call sign
+bool looksLikeCall(const char* c);
 
 const char* timeModeName(TimeMode m);
 bool parseTimeMode(const char* s, TimeMode& out);

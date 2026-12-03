@@ -200,12 +200,23 @@ static size_t buildBeacon(uint8_t* out, size_t max, int& stampOffset) {
 
 static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_t max, int& stampOffset) {
   if (kind == radio::SlotKind::Sync) return buildBeacon(buf, max, stampOffset);
+  if (kind == radio::SlotKind::Id) {  // Part 97 station ID: our call sign
+    uint8_t call8[8] = {0};
+    memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
+    return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
+  }
   if (s_testMode) return buildTest(buf, max, stampOffset);
   // Static mode: send our call sign every 10 frames so others can show it.
   if (g_settings.netMode == NetMode::Static && slot - radio::lastOwnTxSlot() >= (int64_t)10 * net::currentN()) {
     uint8_t call8[8] = {0};
     memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
     return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
+  }
+  // Idle manager: repeat the beacon in our own slot every 2nd frame, so two
+  // managers whose position-0 beacons collide still hear each other.
+  if (g_settings.netMode == NetMode::Managed && net::role() == net::Role::Manager) {
+    size_t n = net::managerOwnSlotBeacon(slot, buf, max);
+    if (n) return n;
   }
   // Idle member: keepalive every 10 frames so the manager keeps our slot.
   // It carries our call sign too (station ID on the ham bands).
@@ -227,6 +238,10 @@ void begin() {
 bool canSend(const char*& why) {
   why = "";
   bool unslotted = !g_settings.hop || g_settings.timeMode == TimeMode::Local;
+  if (unslotted && !bandIsHam(g_settings.band)) {
+    why = "915 band needs hopping: set hop on and time bench, benchmaster or gps";
+    return false;
+  }
   if (unslotted) return true;
   if (!timebase::synced()) {
     why = g_settings.timeMode == TimeMode::Gps ? "waiting for GPS time" : "waiting for the bench time beacon";
@@ -253,10 +268,16 @@ void loop() {
     terminal::printAsync("! %s is an amateur band: not transmitting until you set your call sign (set mycall <CALL>)",
                          bandName(g_settings.band));
   }
+  static uint32_t lastFixWarn = 0;
+  if (radio::txBlockedUnslotted() && (s_testMode || g_settings.timeMode == TimeMode::BenchMaster) &&
+      (lastFixWarn == 0 || millis() - lastFixWarn > 30000)) {
+    lastFixWarn = millis() ? millis() : 1;
+    terminal::printAsync("! 915 band: no transmitting on a fixed channel (Part 15.247). Use hop on with time bench, benchmaster or gps");
+  }
   // With TDMA running, test pings and beacons come from the slot filler.
   // Unslotted (hop off, or local time) they are sent on timers instead.
   if (radio::hopping()) return;
-  bool unslottedAllowed = !g_settings.hop || g_settings.timeMode == TimeMode::Local;
+  bool unslottedAllowed = (!g_settings.hop || g_settings.timeMode == TimeMode::Local) && bandIsHam(g_settings.band);
   uint32_t now = millis();
 
   if (s_testMode && unslottedAllowed && (int32_t)(now - s_nextTestMs) >= 0) {
@@ -268,7 +289,8 @@ void loop() {
     s_nextTestMs = now + g_settings.testIntervalMs + random(0, 200);
   }
 
-  if (g_settings.timeMode == TimeMode::BenchMaster && !g_settings.hop && (int32_t)(now - s_nextBeaconMs) >= 0) {
+  if (g_settings.timeMode == TimeMode::BenchMaster && !g_settings.hop && unslottedAllowed &&
+      (int32_t)(now - s_nextBeaconMs) >= 0) {
     uint8_t buf[PKT_MAX_LEN];
     int stamp = -1;
     size_t len = buildBeacon(buf, sizeof(buf), stamp);
@@ -341,8 +363,8 @@ void printStatus(Print& out) {
   if (g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::Gps) {
     uint32_t age = timebase::syncAgeMs();
     if (age != UINT32_MAX)
-      out.printf(", last sync %lu ms ago, last correction %+lld us", (unsigned long)age,
-                 (long long)timebase::lastCorrectionUs());
+      out.printf(", last sync %lu ms ago, last correction %+lld us, crystal %+.2f ppm", (unsigned long)age,
+                 (long long)timebase::lastCorrectionUs(), timebase::ratePpb() / 1000.0f);
   }
   out.print("\r\n");
   int64_t t = timebase::nowUs();
@@ -354,15 +376,16 @@ void printStatus(Print& out) {
                radio::channelMHz(radio::currentChannel()));
     out.printf("TDMA:      T=%d ms, G=%d ms, frame %.2f s", SLOT_US / 1000, GUARD_US / 1000,
                net::currentN() * SLOT_US / 1e6);
-    if (g_settings.timeMode != TimeMode::Gps) out.printf(", bench sync slot every %d slots on ch %u", SYNC_PERIOD,
-                                                          g_settings.channel);
+    if (g_settings.timeMode != TimeMode::Gps)
+      out.printf(", bench sync every %d slots (hop schedule), acquisition on ch %u", SYNC_PERIOD, g_settings.channel);
     out.print("\r\n");
   } else if (g_settings.hop && g_settings.timeMode != TimeMode::Local) {
     out.printf("Hopping:   waiting for time sync, listening on ch %u, not transmitting\r\n", g_settings.channel);
   } else {
-    out.printf("Hopping:   off, fixed channel %u (%.1f MHz)%s\r\n", g_settings.channel,
+    out.printf("Hopping:   off, fixed channel %u (%.1f MHz)%s%s\r\n", g_settings.channel,
                radio::channelMHz(g_settings.channel),
-               g_settings.hop ? " (hop needs time mode bench, benchmaster or gps)" : "");
+               g_settings.hop ? " (hop needs time mode bench, benchmaster or gps)" : "",
+               bandIsHam(g_settings.band) ? "" : ", receive only on 915");
   }
   out.printf("Test mode: %s\r\n", s_testMode ? "on" : "off");
   audio::printStatus(out);

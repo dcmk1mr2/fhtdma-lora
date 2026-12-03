@@ -159,7 +159,7 @@ Bench checks:
 ## Voice (Heltec V3)
 
 Hold PTT and talk. The talker gets the floor: it sends a voice packet in every slot
-except the net manager's beacon slot (and the bench sync slot in bench time mode).
+except the net manager's beacon slot (and the bench sync slots in bench time mode).
 Everyone else stays off the air while voice is heard and plays it through the
 MAX98357A. When PTT is released the talker flushes what's queued and normal traffic
 resumes. If someone is already talking, PTT prints "Channel busy" and waits.
@@ -242,8 +242,10 @@ Use a 70 cm antenna; never transmit without one.
 
 **Station ID.** Each node's `mycall` is its station ID. On a ham band the radio refuses to
 transmit until `mycall` is set (the default `N-XXXX` doesn't count). The call sign goes out
-as 8 bytes of plain ASCII in an ALIVE packet at least every 10 frames while the node is
-otherwise idle (about every 11 s at N = 8), and in bytes 8-15 of every test packet. This
+as 8 bytes of plain ASCII in an ALIVE packet: 20 s after a node's last transmission, and at
+least every 9 minutes while it keeps transmitting (text or voice; the ID takes one voice
+packet's slot), plus in bytes 8-15 of every test packet. The call must look like an amateur
+call sign (e.g. W6MRR, KD2ABC-7); anything else counts as unset. This
 packet format is published here so the ID can be read: LoRa SF7, 125 kHz, CR 4/5,
 explicit header, CRC on, sync word 0x12; header byte 0 = type (7 = ALIVE), payload = call sign.
 
@@ -288,10 +290,10 @@ set listen <s>       how long to listen for a manager before starting a net
 set n <2-256>        starting N if this node starts the net (static mode: N for all)
 set id <0..N-1>      static mode only: node ID = slot (unique per node)
 set hop on|off       TDMA + hopping (default on; needs bench or gps time)
-set ch <0-126>       fixed channel when hop is off; also the bench sync channel
+set ch <0-126>       fixed channel when hop is off (ham bands only); bench acquisition channel
 set power <dBm>      TX power, 2-17 (SX1276) or 2-22 (SX1262), default 2
 set interval <ms>    test ping interval when hop is off
-set time <mode>      local | bench | benchmaster | gps
+set time <mode>      bench (default) | benchmaster | gps | local (local: ham bands only)
 set gps <rx> [tx] [pps]  GPS pins on the ESP32 (reboot to apply)
 set voice on|off     PTT sends Codec2 voice (default on)
 set codec <rate>     Codec2 3200, 2400 (default), 1600 or 1200
@@ -324,11 +326,18 @@ cause a rejoin in static mode.
 
 The bench time master and the net manager don't have to be the same board.
 
-**Bench sync slots:** in bench time mode, every 32nd slot (4.48 s) all nodes
-meet on the fixed channel (`set ch`, default 63) and the master sends its time
-beacon there (it skips about 1 in 8 to listen for a second master). Keep exactly one
-`benchmaster`; bench nodes warn if they hear two. GPS mode has no
-sync slots and hops on every slot.
+**Bench sync slots:** in bench time mode the master sends its time beacon every
+32nd slot (4.48 s) on that slot's hop channel, and once per 127-slot epoch (17.8 s)
+in the slot whose hop channel is the fixed channel (`set ch`, default 63), where
+unsynced nodes listen. So a new node syncs within about 18 s, and the beacons follow
+the hop schedule like everything else (equal channel use, Part 15.247). The master
+skips about 1 sync beacon in 8 to listen for a second master. Keep exactly one
+`benchmaster`; bench nodes warn if they hear two. GPS mode has no sync slots and hops on
+every slot.
+
+**915 band: no fixed-channel transmit.** With `hop off` or `time local` a node only
+listens on the 915 band, since a single channel isn't a hopping system under Part
+15.247. Fixed-channel tests still work on 33cm and 70cm. New nodes start in `time bench`.
 
 **Scope check (optional):** each board pulses a spare GPIO at every slot start
 (high while retuning, at least 100 us). Heltec V3: GPIO19, LilyGO V2.1: GPIO12,
@@ -369,6 +378,27 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.12.0:** fixes from Walter K6ATV's code review. All nodes must run 0.12.0 (bench sync moved).
+- Managed mode: fixes the "several managers" bug. Managers whose beacons land in the same
+  slot could never hear each other (the host simulator now models half duplex and
+  reproduces it). A manager now skips about 1 beacon in 8 to listen, repeats its beacon in
+  its own slot every 2nd frame, and a new net starts at a random S0 and position. Members
+  stay with their manager unless the other one has a lower ID, and only take their own
+  manager's directory. A full net grows N before it runs out of free slots (new nodes
+  couldn't ask to join).
+- Received beacons with N outside 2-256 are dropped (could overrun the slot map).
+- Part 15.247: bench sync beacons follow the hop schedule; no fixed-channel transmit on
+  915 (`hop off` or `time local` are receive only there); new nodes default to `time bench`.
+- Part 97: station ID on its own timer (20 s after the last transmission, and every 9
+  minutes during long text or voice), and `mycall` must look like a call sign.
+- Timing: the clock learns the crystal's rate error, so GPS mode keeps slot timing through
+  PPS gaps of up to 2 minutes (was 3 s); `status` shows it in ppm. A small backward time
+  correction no longer repeats a slot. GPS time pairs PPS only with RMC sentences (no
+  one-day jump at midnight UTC).
+- Robustness: task watchdog (8 s) on the radio task and main loop; the hop key change is
+  handed safely to the radio task; an overrunning TX is stopped before retuning; directory
+  holds 256 entries.
 
 **0.11.0:** more boards: Seeed XIAO ESP32-S3 + Wio-SX1262 (`xiao_s3_wio`) and an Ebyte E22-400M22S wired to an ESP32 DevKitC (`e22_400m_esp32`, 70cm Part 97 only). The LilyGO TTGO LoRa32 V2.1 was already supported (`lora32_v21`).
 

@@ -9,6 +9,7 @@
 #include <RadioLib.h>
 #include <SPI.h>
 #include <esp_timer.h>
+#include "wdt.h"
 #if defined(BOARD_HELTEC_V3)
 #include <soc/soc.h>
 #include <soc/usb_serial_jtag_reg.h>
@@ -55,6 +56,7 @@ static volatile int16_t s_pendingChannel = -1;  // set from main loop, applied b
 static volatile int16_t s_pendingPower = -100;
 
 static volatile bool s_hopping = false;
+static volatile bool s_unslottedBlocked = false;
 static volatile int64_t s_curSlot = -1;
 static volatile uint8_t s_curChannel = 0;
 static volatile int32_t s_txLatencyUs = 0;
@@ -100,6 +102,22 @@ uint32_t airtimeUs(size_t len) { return (uint32_t)s_radio.getTimeOnAir(len); }
 
 static volatile bool s_idBlocked = false;
 bool txBlockedNoCall() { return s_idBlocked; }
+bool txBlockedUnslotted() { return s_unslottedBlocked; }
+
+// Part 97 station ID (97.119): on the ham bands every transmission is followed
+// by an ID packet (ALIVE or TEST, both carry the call sign) at least every
+// ID_MAX_MS while transmitting, and once traffic stops for ID_END_MS.
+static const uint32_t ID_MAX_MS = 9 * 60 * 1000;
+static const uint32_t ID_END_MS = 20 * 1000;
+static uint32_t s_lastIdMs = 0;
+static uint32_t s_lastOtherTxMs = 0;
+static bool s_txSinceId = false;
+
+static bool idDue() {
+  if (!bandIsHam(g_settings.band) || !s_txSinceId) return false;
+  uint32_t now = millis();
+  return now - s_lastIdMs >= ID_MAX_MS || now - s_lastOtherTxMs >= ID_END_MS;
+}
 
 static void startTx(TxItem& it) {
   // Part 97: no transmitting until this node has the operator's call sign.
@@ -121,6 +139,13 @@ static void startTx(TxItem& it) {
     digitalWrite(PIN_LED, LED_ON);
     uint8_t ty = it.len ? (it.buf[0] & 0x3F) : 0;
     s_counters.txByType[ty < 9 ? ty : 0]++;
+    if (ty == PKT_ALIVE || ty == PKT_TEST) {
+      s_lastIdMs = millis();
+      s_txSinceId = false;
+    } else {
+      s_lastOtherTxMs = millis();
+      s_txSinceId = true;
+    }
   } else {
     s_counters.txFail++;
     startRx();
@@ -223,16 +248,29 @@ static void runUnslotted() {
     startRx();
   }
   if (s_state == State::Idle) startRx();
-  // With hopping on, a node waiting for time sync only listens.
-  bool mayTx = !g_settings.hop || g_settings.timeMode == TimeMode::Local;
+  // With hopping on, a node waiting for time sync only listens. On the 915
+  // band a fixed channel isn't a hopping system (Part 15.247), so unslotted
+  // transmit is for the amateur bands only.
+  bool mayTx = (!g_settings.hop || g_settings.timeMode == TimeMode::Local) && bandIsHam(g_settings.band);
+  s_unslottedBlocked = (!g_settings.hop || g_settings.timeMode == TimeMode::Local) && !bandIsHam(g_settings.band);
   if (s_state == State::Rx && mayTx) {
     TxItem it;
-    if (xQueueReceive(s_txQueue, &it, 0) == pdTRUE) startTx(it);
+    SlotFiller f = s_filler;
+    int stamp = -1;
+    size_t n = 0;
+    if (idDue() && f && (n = f(SlotKind::Id, -1, it.buf, sizeof(it.buf), stamp)) > 0) {
+      it.len = (uint8_t)n;
+      it.stampOffset = (int8_t)stamp;
+      startTx(it);
+    } else if (xQueueReceive(s_txQueue, &it, 0) == pdTRUE) {
+      startTx(it);
+    }
   }
   ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
 }
 
 static void runSlotted() {
+  s_unslottedBlocked = false;
   static TxItem pending;
   static bool havePending = false;
   static bool pendingFromQueue = false;
@@ -241,9 +279,14 @@ static void runSlotted() {
 
   int64_t now = timebase::nowUs();
   int64_t slot = now / SLOT_US;
+  // A small backward time correction must not run the previous slot again
+  // (it could transmit twice); stay in the current slot until time catches up.
+  if (s_hopping && slot < s_curSlot && s_curSlot - slot <= 2) slot = s_curSlot;
   int64_t slotStart = slot * SLOT_US;
 
   if (!s_hopping || slot != s_curSlot) {
+    // An interrupt that came in at the end of the last slot belongs to it.
+    if (s_irq) handleIrq();
     s_hopping = true;
     s_curSlot = slot;
     digitalWrite(PIN_SLOT_DEBUG, HIGH);
@@ -251,10 +294,18 @@ static void runSlotted() {
     if (s_state == State::Tx) {  // previous TX ran past the slot end
       s_counters.txOverrun++;
       digitalWrite(PIN_LED, LED_OFF);
+      s_radio.standby();  // stop it cleanly before retuning
+      s_state = State::Idle;
     }
-    bool benchSync = (g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::BenchMaster) &&
-                     (slot % SYNC_PERIOD == 0);
-    tune(benchSync ? g_settings.channel : hopseq::channel(slot));
+    // Bench sync slots stay on the hop schedule (equal channel use, 15.247):
+    // every SYNC_PERIOD-th slot, plus the one slot per 127-slot epoch whose hop
+    // channel is the fixed channel, where unsynced nodes are listening. A managed
+    // net's beacon (position 0) keeps that one.
+    uint8_t hopCh = hopseq::channel(slot);
+    bool bench = g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::BenchMaster;
+    bool benchSync = bench && (slot % SYNC_PERIOD == 0 ||
+                               (hopCh == g_settings.channel && net::position(slot) != 0));
+    tune(hopCh);
     startRx();
     while (esp_timer_get_time() - pulseStart < 100) {}  // at least 100 us wide, easy to catch
     digitalWrite(PIN_SLOT_DEBUG, LOW);
@@ -279,7 +330,19 @@ static void runSlotted() {
       // slot (position 0 in a managed net); everyone else stays quiet meanwhile.
       bool beaconSlot = use == net::SlotUse::Beacon ||
                         (net::role() != net::Role::Static && net::position(slot) == 0);
-      if (voice::transmitting() && !beaconSlot) {
+      bool txChance = use == net::SlotUse::Own || (voice::transmitting() && !beaconSlot);
+      SlotFiller f = s_filler;
+      int idStamp = -1;
+      size_t idLen = 0;
+      if (txChance && idDue() && f && (idLen = f(SlotKind::Id, slot, pending.buf, sizeof(pending.buf), idStamp)) > 0) {
+        // Station ID takes this slot (costs one voice frame every few minutes).
+        if (idLen >= PKT_HEADER_LEN) pending.buf[2] = net::myAddr();
+        pending.len = (uint8_t)idLen;
+        pending.stampOffset = (int8_t)idStamp;
+        havePending = true;
+        pendingOwn = use == net::SlotUse::Own;
+        use = net::SlotUse::None;
+      } else if (voice::transmitting() && !beaconSlot) {
         size_t vlen = voice::fillSlot(pending.buf, sizeof(pending.buf));
         if (vlen >= PKT_HEADER_LEN) pending.buf[2] = net::myAddr();
         pending.len = (uint8_t)vlen;
@@ -322,7 +385,9 @@ static void runSlotted() {
 }
 
 static void radioTask(void*) {
+  esp_task_wdt_add(nullptr);  // reset below every pass; the longest wait is one slot
   for (;;) {
+    esp_task_wdt_reset();
     handleIrq();
     applyPending();
     bool slotted = g_settings.hop && timebase::synced() && g_settings.timeMode != TimeMode::Local;

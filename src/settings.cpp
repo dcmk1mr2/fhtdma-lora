@@ -1,4 +1,5 @@
 #include "settings.h"
+#include <ctype.h>
 #include "config.h"
 #include <Preferences.h>
 #include <mbedtls/sha256.h>
@@ -13,7 +14,7 @@ static void defaults() {
   g_settings.nodeId = 1;
   g_settings.channel = CH_DEFAULT;
   g_settings.powerDbm = LORA_POWER_DEFAULT;
-  g_settings.timeMode = TimeMode::Local;
+  g_settings.timeMode = TimeMode::Bench;  // listen for a bench master; never transmits unslotted
   g_settings.testIntervalMs = 1000;
   g_settings.slots = 8;
   g_settings.hop = true;
@@ -111,7 +112,7 @@ void settingsLoad() {
   if (g_settings.channel >= CH_COUNT) g_settings.channel = CH_DEFAULT;
   if (g_settings.nodeId == 255) g_settings.nodeId = 1;
   if (g_settings.powerDbm < 2 || g_settings.powerDbm > LORA_POWER_MAX) g_settings.powerDbm = LORA_POWER_DEFAULT;
-  if ((uint8_t)g_settings.timeMode > (uint8_t)TimeMode::Gps) g_settings.timeMode = TimeMode::Local;
+  if ((uint8_t)g_settings.timeMode > (uint8_t)TimeMode::Gps) g_settings.timeMode = TimeMode::Bench;
   if (g_settings.testIntervalMs < 200) g_settings.testIntervalMs = 1000;
   if (g_settings.slots < 2 || g_settings.slots > 256) g_settings.slots = 8;
   if ((uint8_t)g_settings.netMode > 1) g_settings.netMode = NetMode::Managed;
@@ -176,14 +177,36 @@ bool parseBand(const char* s, Band& out) {
   return false;
 }
 
-bool myCallIsSet() {
-  const char* n = g_settings.name;
-  if (!n[0]) return false;
-  // Default is N-XXXX (4 hex digits from the chip ID).
-  if (strlen(n) == 6 && n[0] == 'N' && n[1] == '-' && isxdigit(n[2]) && isxdigit(n[3]) && isxdigit(n[4]) && isxdigit(n[5]))
-    return false;
-  return true;
+// Amateur call sign shape: prefix (1-3 letters/digits, at least one letter),
+// a digit, then a suffix of 1-4 letters/digits ending in a letter, with an
+// optional -SSID of 1-2 digits. W6MRR, K6ATV, KD2ABC-7, 2E0ABC, VE3XYZ.
+bool looksLikeCall(const char* c) {
+  char base[9];
+  strlcpy(base, c, sizeof(base));
+  char* dash = strchr(base, '-');
+  if (dash) {
+    size_t k = strlen(dash + 1);
+    if (k < 1 || k > 2 || !isdigit((unsigned char)dash[1]) || (k == 2 && !isdigit((unsigned char)dash[2]))) return false;
+    *dash = 0;
+  }
+  size_t n = strlen(base);
+  if (n < 3 || n > 7) return false;
+  for (size_t i = 0; i < n; i++)
+    if (!isalnum((unsigned char)base[i])) return false;
+  if (!isalpha((unsigned char)base[n - 1])) return false;
+  // The separating digit is the last digit followed only by letters.
+  int d = -1;
+  for (int i = (int)n - 1; i >= 0; i--)
+    if (isdigit((unsigned char)base[i])) { d = i; break; }
+  if (d < 1 || d > 3 || n - 1 - d > 4) return false;
+  for (int i = d + 1; i < (int)n; i++)
+    if (!isalpha((unsigned char)base[i])) return false;
+  for (int i = 0; i < d; i++)
+    if (isalpha((unsigned char)base[i])) return true;
+  return false;
 }
+
+bool myCallIsSet() { return g_settings.name[0] && looksLikeCall(g_settings.name); }
 
 const char* timeModeName(TimeMode m) {
   switch (m) {

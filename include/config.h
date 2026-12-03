@@ -198,8 +198,8 @@
 // ---- TDMA timing (design doc defaults) ----
 #define SLOT_US        140000       // T: slot time (140 ms since 0.7.0, to fit Codec2 3200)
 #define GUARD_US       5000         // G: guard time; TX starts G/2 into the slot
-// Bench time mode only: every SYNC_PERIOD slots all nodes meet on the fixed
-// channel and the bench master sends its time beacon. Not used with GPS.
+// Bench time mode only: every SYNC_PERIOD slots (on the hop channel), and in the slot
+// of each epoch that hops to the fixed channel, the bench master sends its time beacon.
 #define SYNC_PERIOD    32
 
 // ---- Packet sizes ----
@@ -210,4 +210,4 @@
 #define PKT_PAYLOAD_MAX 64
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
 
-#define FW_VERSION     "0.11.0-voice"
+#define FW_VERSION     "0.12.0-voice"
