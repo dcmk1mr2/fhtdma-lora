@@ -54,7 +54,10 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
    deputy 1 takes over after 3 frames (deputy 2 after 6, deputy 3 after 9) with the
    same slot map, so nobody has to rejoin.
 7. If two managers hear each other, the one with the **lower ID** keeps the role and
-   the other rejoins.
+   the other rejoins. So that they do hear each other, a manager skips about 1 beacon
+   in 8 to listen and repeats its beacon in its own slot every 2nd frame. A deputy that
+   took over only because it lost the manager for a moment hands the net back and stays
+   a member.
 8. **Call signs:** `set mycall` (up to 8 characters, default N-XXXX; `set name` still
    works). The manager refuses a duplicate and sends the directory in free slots. Messages show the sender's call sign,
    and `who` lists the net.
@@ -162,7 +165,9 @@ Hold PTT and talk. The talker gets the floor: it sends a voice packet in every s
 except the net manager's beacon slot (and the bench sync slots in bench time mode).
 Everyone else stays off the air while voice is heard and plays it through the
 MAX98357A. When PTT is released the talker flushes what's queued and normal traffic
-resumes. If someone is already talking, PTT prints "Channel busy" and waits.
+resumes. If someone is already talking, PTT prints "Channel busy" and waits. A talker
+that holds PTT for more than 3 minutes (a stuck button) gives up the floor until PTT is
+released. If a talker vanishes mid-transmission, listeners free the floor after 0.4 s.
 
 | Codec2 | Frame          | Per slot (140 ms)         | Notes |
 |--------|----------------|---------------------------|-------|
@@ -378,6 +383,21 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.12.1:** follow-ups from a second (ChatGPT) review.
+- Clock discipline: small sync errors (under 1 ms) are slewed in over 0.5 s instead of
+  stepped, so network time never jumps; once locked, up to 2 readings in a row that are
+  off by more than 1 ms are ignored as glitches before the clock steps. `status` shows the
+  sync quality (acquiring, locked, holdover, lost, reference) and the number of steps.
+  New host test `test/host/test_timebase.cpp`: 23 ppm crystal, PPS jitter, a 100 s PPS gap
+  (126 us error at the end) and a glitch reading.
+- Managed mode: a deputy that took over because it briefly lost the manager hands the net
+  back and stays a member when it hears that manager again (no rejoin). Three new
+  simulator scenarios: 20% packet loss, manager lost while N is growing, and a member
+  returning after its slot was freed. All 10 scenarios pass over 60 random seeds.
+- Voice: 3-minute time-out timer for a stuck PTT.
+- Limits, for the record: up to 256 slots per frame (N), up to 254 node addresses, and the
+  manager's directory holds 256 entries (it was 64 before 0.12.0).
 
 **0.12.0:** fixes from Walter K6ATV's code review. All nodes must run 0.12.0 (bench sync moved).
 - Managed mode: fixes the "several managers" bug. Managers whose beacons land in the same

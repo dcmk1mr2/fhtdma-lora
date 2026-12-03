@@ -94,6 +94,7 @@ static bool s_beaconThisFrame = false;
 
 // member
 static uint32_t s_mgrId = 0;
+static uint32_t s_takeoverFrom = 0;  // manager we replaced as deputy (0 = started the net)
 static uint8_t s_mgrAddr = ADDR_NONE;
 static uint8_t s_deputies[3] = {ADDR_NONE, ADDR_NONE, ADDR_NONE};
 static uint8_t s_mapVer = 0;
@@ -255,6 +256,7 @@ static bool scheduleInFreeSlot(const uint8_t* pkt, size_t len) {
 // Manager
 
 static void becomeManager(bool keepMap) {
+  s_takeoverFrom = 0;
   int64_t s = nowSlot();
   portENTER_CRITICAL(&s_mux);
   if (!keepMap || !s_sch.active) {
@@ -570,7 +572,9 @@ static void memberOnFrame() {
   if (s_role == Role::Member && rank && s_missedBeacons >= MISSED_PER_DEPUTY * rank) {
     terminal::printAsync("* No beacon for %lu frames, deputy %d taking over as manager",
                          (unsigned long)s_missedBeacons, rank);
+    uint32_t prev = s_mgrId;
     becomeManager(true);
+    s_takeoverFrom = prev;
     return;
   }
   if (s_missedBeacons >= MISSED_GIVE_UP) {
@@ -591,10 +595,28 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
   if (s_role == Role::Manager) {
     if (mgrId == s_permId) return;
     if (mgrId < s_permId) {
-      terminal::printAsync("* Heard manager %08lX with a lower ID, stepping down", (unsigned long)mgrId);
-      startListening();
+      if (mgrId == s_takeoverFrom) {
+        // The manager we replaced was only out of earshot (fading, a lossy link):
+        // hand the net back and stay a member with our address.
+        terminal::printAsync("* Manager %08lX is back, returning to member", (unsigned long)mgrId);
+        portENTER_CRITICAL(&s_mux);
+        s_sch.manager = false;
+        s_sch.skipBeacon = false;
+        portEXIT_CRITICAL(&s_mux);
+        s_mgrId = mgrId;
+        s_mgrAddr = src;
+        s_takeoverFrom = 0;
+        s_missedBeacons = 0;
+        setRole(Role::Member);
+        // fall through: take this beacon's schedule and map as a member
+      } else {
+        terminal::printAsync("* Heard manager %08lX with a lower ID, stepping down", (unsigned long)mgrId);
+        startListening();
+        return;
+      }
+    } else {
+      return;  // the other manager steps down
     }
-    return;  // otherwise the other manager steps down
   }
 
   int64_t ref = slot >= 0 ? slot : nowSlot();

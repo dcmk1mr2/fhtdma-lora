@@ -40,6 +40,7 @@ static int group[NN];  // nodes only hear others in the same group
 static const int64_t T = SLOT_US;
 static int fails = 0;
 static uint32_t collisions = 0;
+static int lossPct = 0;  // random packet loss per receiver
 
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 enum { OFF, STATIC, LISTEN, JOINING, MEMBER, MANAGER };
@@ -78,6 +79,7 @@ static void runUntil(double sec) {
       int heard = -1, count = 0;
       for (int t : tx) if (t != r && group[t] == group[r]) { heard = t; count++; }
       if (count > 1) { collisions++; continue; }
+      if (count == 1 && lossPct && rand() % 100 < lossPct) continue;
       if (count == 1) {
         PktHeader h; const uint8_t* p; size_t pl;
         if (pktDecode(buf[heard], len[heard], h, p, pl)) apis[r]->rx(h.type, h.src, p, pl, s);
@@ -197,6 +199,64 @@ int main() {
     checkNet(lbl, grp, -1);
     (void)quiet;
     for (int i : grp) alive[i] = false;
+  }
+
+  auto now = [] { return g_simTimeUs / 1e6 / (T / 120000.0); };  // runUntil's time scale
+  auto freshNet = [&](std::vector<int> nodes, uint16_t n, int grp) {
+    for (int i = 0; i < NN; i++) alive[i] = false;
+    for (int i : nodes) {
+      apis[i]->init(0x10000000ULL * (i + 1) + 0x9000 + grp, names[i], n);
+      apis[i]->rename(names[i]);
+      group[i] = grp;
+    }
+  };
+
+  printf("== 8. Lossy channel (20%% of packets lost at each receiver)\n");
+  {
+    std::vector<int> nodes = {0, 1, 2, 3, 4, 5, 6, 7};
+    freshNet(nodes, 8, 200);
+    lossPct = 20;
+    alive[0] = true; runUntil(now() + 30);
+    for (int i : nodes) alive[i] = true;
+    runUntil(now() + 150);
+    checkNet("lossy 8 nodes", nodes, -1);
+    lossPct = 0;
+  }
+
+  printf("== 9. Manager lost while N is growing\n");
+  {
+    freshNet({0, 1, 2, 3}, 4, 300);
+    alive[0] = true; runUntil(now() + 30);
+    alive[1] = true; runUntil(now() + 30);
+    int mgr = checkNet("N=4 net", {0, 1}, -1);
+    // The third node fills the last free slot, so the manager announces N=8;
+    // it dies before the change takes effect.
+    alive[2] = true;
+    for (int k = 0; k < 600 && apis[2]->role() != MEMBER; k++) runUntil(now() + 0.1);
+    CHECK(apis[2]->role() == MEMBER, "third node didn't join");
+    runUntil(now() + 0.5);
+    alive[mgr] = false;
+    alive[3] = true;
+    std::vector<int> rest;
+    for (int i : {0, 1, 2, 3}) if (i != mgr) rest.push_back(i);
+    runUntil(now() + 120);
+    checkNet("after manager lost", rest, -1);
+  }
+
+  printf("== 10. Member returns after its slot was reclaimed\n");
+  {
+    std::vector<int> nodes = {0, 1, 2, 3, 4};
+    freshNet(nodes, 8, 400);
+    alive[0] = true; runUntil(now() + 30);
+    for (int i : nodes) alive[i] = true;
+    runUntil(now() + 60);
+    int mgr = checkNet("5 nodes", nodes, -1);
+    int gone = mgr == 3 ? 4 : 3;
+    alive[gone] = false;
+    runUntil(now() + 60);  // > 30 silent frames: slot freed
+    alive[gone] = true;
+    runUntil(now() + 60);
+    checkNet("after return", nodes, -1);
   }
 
   printf("collisions (two senders in one slot): %u\n", collisions);

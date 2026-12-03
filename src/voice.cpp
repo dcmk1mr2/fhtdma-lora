@@ -17,6 +17,7 @@ namespace voice {
 // 2400 fits 10 (200 ms). That margin lets the
 // talker catch up after the slots it has to skip (beacon, bench sync).
 static const int SLOT_MS = SLOT_US / 1000;
+static const uint32_t TOT_MS = 180000;     // time-out timer: a stuck PTT gives up the floor after 3 min
 static const uint32_t BUSY_MS = 400;        // floor stays busy this long after the last packet
 static const uint32_t HANG_MS = 300;        // keep sending this long after PTT up (flush)
 
@@ -118,6 +119,15 @@ void loop() {
   if (!s_enc || !audio::available()) return;
   uint32_t now = millis();
   bool ptt = audio::pttDown() && g_settings.voiceOn && !audio::codecLoop();
+  static uint32_t talkStartMs = 0;
+  static bool totLatched = false;  // timed out: wait for PTT release before talking again
+  if (!ptt) totLatched = false;
+  if (totLatched) ptt = false;
+  if (s_wantTx && ptt && now - talkStartMs > TOT_MS) {
+    totLatched = true;
+    ptt = false;
+    terminal::printAsync("! Voice time-out (%lu s): release PTT to talk again", (unsigned long)(TOT_MS / 1000));
+  }
   if (ptt && !s_wantTx && !radio::hopping()) {
     static uint32_t lastWarn = 0;
     if (now - lastWarn > 5000) {
@@ -142,6 +152,7 @@ void loop() {
     s_wantTx = true;
     s_tx = true;
     s_lastTxMs = now;
+    talkStartMs = now;
     terminal::printAsync("[TX voice, Codec2 %d]", modeBitrate(s_mode));
   } else if (!ptt && s_wantTx) {
     s_wantTx = false;  // radio flushes what's queued, then s_tx drops

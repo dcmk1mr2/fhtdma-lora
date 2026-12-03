@@ -26,5 +26,12 @@ void syncFromBeacon(int64_t remoteUs, int64_t localUs);
 void syncFromPps(int64_t utcUs, int64_t localUs);
 
 void reset();
+// Sync quality: Acquiring until the crystal rate is learned (8 syncs), Locked,
+// Holdover when syncs stop but time is still trusted, Lost after that.
+// Reference: this node is the time source (benchmaster, local).
+enum class Quality { None, Acquiring, Locked, Holdover, Lost, Reference };
+Quality quality();
+const char* qualityName(Quality q);
+uint32_t stepCount();  // clock steps (errors over 1 ms) since boot
 
 }  // namespace timebase

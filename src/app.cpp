@@ -359,12 +359,14 @@ void printStatus(Print& out) {
   out.printf("Radio:     SF%d BW%.0f kHz CR4/%d, preamble %d, %d-byte airtime %.1f ms, TX latency %ld us\r\n",
              LORA_SF, LORA_BW_KHZ, LORA_CR, LORA_PREAMBLE, PKT_MAX_LEN, radio::airtimeUs(PKT_MAX_LEN) / 1000.0f,
              (long)radio::txLatencyUs());
-  out.printf("Time mode: %s, %s", timeModeName(g_settings.timeMode), timebase::synced() ? "synced" : "NOT synced");
+  out.printf("Time mode: %s, %s (%s)", timeModeName(g_settings.timeMode), timebase::synced() ? "synced" : "NOT synced",
+             timebase::qualityName(timebase::quality()));
   if (g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::Gps) {
     uint32_t age = timebase::syncAgeMs();
     if (age != UINT32_MAX)
-      out.printf(", last sync %lu ms ago, last correction %+lld us, crystal %+.2f ppm", (unsigned long)age,
-                 (long long)timebase::lastCorrectionUs(), timebase::ratePpb() / 1000.0f);
+      out.printf(", last sync %lu ms ago, last correction %+lld us, crystal %+.2f ppm, steps %lu", (unsigned long)age,
+                 (long long)timebase::lastCorrectionUs(), timebase::ratePpb() / 1000.0f,
+                 (unsigned long)timebase::stepCount());
   }
   out.print("\r\n");
   int64_t t = timebase::nowUs();
