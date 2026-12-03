@@ -113,11 +113,16 @@ static uint32_t s_lastIdMs = 0;
 static uint32_t s_lastOtherTxMs = 0;
 static bool s_txSinceId = false;
 
+static volatile bool s_mgrIdAnnounced = false;  // our manager beacon said "ID pause next"
+
 static bool idDue() {
   if (!bandIsHam(g_settings.band) || !s_txSinceId) return false;
   uint32_t now = millis();
   return now - s_lastIdMs >= ID_MAX_MS || now - s_lastOtherTxMs >= ID_END_MS;
 }
+
+bool rfIdWanted() { return idDue() && g_settings.stationId != StationId::Lora; }
+static void sendRfId();
 
 static void startTx(TxItem& it) {
   // Part 97: no transmitting until this node has the operator's call sign.
@@ -139,7 +144,7 @@ static void startTx(TxItem& it) {
     digitalWrite(PIN_LED, LED_ON);
     uint8_t ty = it.len ? (it.buf[0] & 0x3F) : 0;
     s_counters.txByType[ty < 9 ? ty : 0]++;
-    if (ty == PKT_ALIVE || ty == PKT_TEST) {
+    if (g_settings.stationId == StationId::Lora && (ty == PKT_ALIVE || ty == PKT_TEST)) {
       s_lastIdMs = millis();
       s_txSinceId = false;
     } else {
@@ -253,6 +258,12 @@ static void runUnslotted() {
   // transmit is for the amateur bands only.
   bool mayTx = (!g_settings.hop || g_settings.timeMode == TimeMode::Local) && bandIsHam(g_settings.band);
   s_unslottedBlocked = (!g_settings.hop || g_settings.timeMode == TimeMode::Local) && !bandIsHam(g_settings.band);
+  if (s_state == State::Rx && mayTx && idDue() && g_settings.stationId != StationId::Lora) {
+    sendRfId();
+    tune(g_settings.channel);
+    startRx();
+    return;
+  }
   if (s_state == State::Rx && mayTx) {
     TxItem it;
     SlotFiller f = s_filler;
@@ -275,6 +286,7 @@ static void runSlotted() {
   static bool havePending = false;
   static bool pendingFromQueue = false;
   static bool pendingOwn = false;
+  static bool pendingBeacon = false;
   static int64_t txAtNet = 0;
 
   int64_t now = timebase::nowUs();
@@ -287,6 +299,13 @@ static void runSlotted() {
   if (!s_hopping || slot != s_curSlot) {
     // An interrupt that came in at the end of the last slot belongs to it.
     if (s_irq) handleIrq();
+    // CW/RTTY station ID: a manager waits until its beacon has announced the pause,
+    // so deputies don't take over while it is off the slot schedule.
+    if (rfIdWanted() && s_state != State::Tx && (net::role() != net::Role::Manager || s_mgrIdAnnounced)) {
+      sendRfId();
+      s_hopping = false;  // retune at the next slot
+      return;
+    }
     s_hopping = true;
     s_curSlot = slot;
     digitalWrite(PIN_SLOT_DEBUG, HIGH);
@@ -313,6 +332,7 @@ static void runSlotted() {
     havePending = false;
     pendingFromQueue = false;
     pendingOwn = false;
+    pendingBeacon = false;
     if (benchSync) {
       if (g_settings.timeMode == TimeMode::BenchMaster) {
         // Two masters beacon in the same sync slot and can never hear each other.
@@ -334,7 +354,7 @@ static void runSlotted() {
       SlotFiller f = s_filler;
       int idStamp = -1;
       size_t idLen = 0;
-      if (txChance && idDue() && f && (idLen = f(SlotKind::Id, slot, pending.buf, sizeof(pending.buf), idStamp)) > 0) {
+      if (txChance && idDue() && g_settings.stationId == StationId::Lora && f && (idLen = f(SlotKind::Id, slot, pending.buf, sizeof(pending.buf), idStamp)) > 0) {
         // Station ID takes this slot (costs one voice frame every few minutes).
         if (idLen >= PKT_HEADER_LEN) pending.buf[2] = net::myAddr();
         pending.len = (uint8_t)idLen;
@@ -359,6 +379,7 @@ static void runSlotted() {
           pendingOwn = true;
         }
       } else if (use == net::SlotUse::Beacon || use == net::SlotUse::Scheduled) {
+        pendingBeacon = use == net::SlotUse::Beacon;
         pending.len = (uint8_t)len;
         pending.stampOffset = -1;
         havePending = len > 0;
@@ -371,6 +392,7 @@ static void runSlotted() {
     // Must finish G/2 before the slot ends.
     int64_t latest = slotStart + SLOT_US - GUARD_US / 2 - airtimeUs(pending.len) - s_txLatencyUs;
     if (now <= latest) {
+      if (pendingBeacon && net::beaconAnnouncesId(pending.buf, pending.len)) s_mgrIdAnnounced = true;
       startTx(pending);
       if (pendingOwn) s_lastOwnTxSlot = slot;
     } else {
@@ -399,6 +421,105 @@ static void radioTask(void*) {
 // ---------------------------------------------------------------------------
 // Public API (main loop side)
 
+// ---------------------------------------------------------------------------
+// Radio setup (boot, and again after a CW/RTTY station ID)
+
+#ifdef RADIO_SX1262
+static float s_tcxoV = LORA_TCXO_V;  // 0 once we know the module has a plain crystal
+#endif
+
+// RF switch and DIO2 setup; the chip forgets DIO2 on every begin.
+static void boardRf() {
+#ifdef RADIO_SX1262
+#if defined(PIN_LORA_RXEN) && defined(PIN_LORA_TXEN)
+  s_radio.setRfSwitchPins(PIN_LORA_RXEN, PIN_LORA_TXEN);  // MCU drives both RF switch lines
+#elif defined(PIN_LORA_RXEN)
+  s_radio.setRfSwitchPins(PIN_LORA_RXEN, RADIOLIB_NC);    // RX enable here, DIO2 handles TX
+#endif
+#ifdef LORA_DIO2_RF_SWITCH
+  s_radio.setDio2AsRfSwitch(true);
+#endif
+#endif
+}
+
+static int configLoRa(bool boot) {
+#ifdef RADIO_SX1262
+  // Sync word 0x12 maps to 0x1424 on the SX126x, which talks to SX127x private networks.
+  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+                         g_settings.powerDbm, LORA_PREAMBLE, s_tcxoV);
+  if (st != RADIOLIB_ERR_NONE && boot && s_tcxoV != 0.0f) {
+    // Some modules (E22 variants) use a plain crystal: retry without the TCXO.
+    Serial.printf("Radio init with TCXO failed (code %d), retrying with crystal\r\n", st);
+    s_tcxoV = 0.0f;
+    st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+                       g_settings.powerDbm, LORA_PREAMBLE, s_tcxoV);
+  }
+#else
+  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+                         g_settings.powerDbm, LORA_PREAMBLE);
+#endif
+  if (st != RADIOLIB_ERR_NONE) {
+    if (boot) Serial.printf("Radio init failed, code %d\r\n", st);
+    return st;
+  }
+  boardRf();
+#ifdef RADIO_SX1262
+  s_radio.setCRC(2);
+  s_radio.setDio1Action(onRadioIrq);  // DIO1 signals both TX done and RX done
+#else
+  s_radio.setCRC(true);
+  s_radio.setDio0Action(onRadioIrq, RISING);
+#endif
+  return st;
+}
+
+// Part 97 station ID by CW and/or RTTY on the fixed ID frequency. Blocks the
+// radio task for a few seconds (this node skips those slots), then puts the
+// radio back in LoRa mode.
+static void sendRfId() {
+  float f = idFreqMHz();
+  StationId how = g_settings.stationId;
+  char text[24];
+  snprintf(text, sizeof(text), "DE %s", g_settings.name);
+  digitalWrite(PIN_LED, LED_ON);
+#ifdef RADIO_SX1262
+  int st = s_radio.beginFSK(f, 4.8, 5.0, 156.2, g_settings.powerDbm, 16, s_tcxoV);
+#else
+  int st = s_radio.beginFSK(f, 4.8, 5.0, 125.0, g_settings.powerDbm, 16, false);
+#endif
+  if (st == RADIOLIB_ERR_NONE) {
+    boardRf();
+    if (how == StationId::Cw || how == StationId::Both) {
+      MorseClient morse(&s_radio);
+      if (morse.begin(f, 20) == RADIOLIB_ERR_NONE) morse.print(text);  // 20 wpm, about 4-6 s
+      s_radio.standby();
+      esp_task_wdt_reset();
+    }
+    if (how == StationId::Fsk || how == StationId::Both) {
+      RTTYClient rtty(&s_radio);
+      if (rtty.begin(f, 170, 45, RADIOLIB_ITA2) == RADIOLIB_ERR_NONE) {
+        rtty.idle();
+        delay(300);  // mark tone so decoders lock on
+        rtty.print(text);
+        rtty.print("\r\n");
+      }
+      s_radio.standby();
+      esp_task_wdt_reset();
+    }
+    s_counters.rfIds++;
+  } else {
+    s_counters.txFail++;
+  }
+  digitalWrite(PIN_LED, LED_OFF);
+  configLoRa(false);
+  s_irq = false;
+  s_state = State::Idle;
+  s_curChannel = g_settings.channel;
+  s_lastIdMs = millis();
+  s_txSinceId = false;
+  s_mgrIdAnnounced = false;
+}
+
 bool begin() {
 #if defined(BOARD_HELTEC_V3)
   // GPIO19/20 are the S3's native USB pads (the Heltec V3 uses its CP2102 for USB).
@@ -411,39 +532,7 @@ bool begin() {
   pinMode(PIN_SLOT_DEBUG, OUTPUT);
   digitalWrite(PIN_SLOT_DEBUG, LOW);
   SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_CS);
-#ifdef RADIO_SX1262
-  // Sync word 0x12 maps to 0x1424 on the SX126x, which talks to SX127x private networks.
-  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
-                         g_settings.powerDbm, LORA_PREAMBLE, LORA_TCXO_V);
-  if (st != RADIOLIB_ERR_NONE) {
-    // Some modules (E22 variants) use a plain crystal: retry without the TCXO.
-    Serial.printf("Radio init with TCXO failed (code %d), retrying with crystal\r\n", st);
-    st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
-                       g_settings.powerDbm, LORA_PREAMBLE, 0.0f);
-  }
-#else
-  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
-                         g_settings.powerDbm, LORA_PREAMBLE);
-#endif
-  if (st != RADIOLIB_ERR_NONE) {
-    Serial.printf("Radio init failed, code %d\r\n", st);
-    return false;
-  }
-#ifdef RADIO_SX1262
-#if defined(PIN_LORA_RXEN) && defined(PIN_LORA_TXEN)
-  s_radio.setRfSwitchPins(PIN_LORA_RXEN, PIN_LORA_TXEN);  // MCU drives both RF switch lines
-#elif defined(PIN_LORA_RXEN)
-  s_radio.setRfSwitchPins(PIN_LORA_RXEN, RADIOLIB_NC);    // RX enable here, DIO2 handles TX
-#endif
-#ifdef LORA_DIO2_RF_SWITCH
-  s_radio.setDio2AsRfSwitch(true);
-#endif
-  s_radio.setCRC(2);
-  s_radio.setDio1Action(onRadioIrq);  // DIO1 signals both TX done and RX done
-#else
-  s_radio.setCRC(true);
-  s_radio.setDio0Action(onRadioIrq, RISING);
-#endif
+  if (configLoRa(true) != RADIOLIB_ERR_NONE) return false;
   s_curChannel = g_settings.channel;
   s_txQueue = xQueueCreate(8, sizeof(TxItem));
   s_rxQueue = xQueueCreate(8, sizeof(RxItem));

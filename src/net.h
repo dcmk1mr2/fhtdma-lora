@@ -37,6 +37,9 @@ SlotUse planSlot(int64_t s, uint8_t* buf, size_t max, size_t& len);
 // Idle own slot of a manager: a copy of its beacon every 2nd frame (else 0).
 // Managers whose position-0 beacons collide still hear each other here.
 size_t managerOwnSlotBeacon(int64_t s, uint8_t* buf, size_t max);
+// A manager beacon packet whose flags say "CW/RTTY station ID next": members then
+// allow the manager a few seconds off the air before a deputy takes over.
+bool beaconAnnouncesId(const uint8_t* pkt, size_t len);
 
 // --- Status ---
 Role role();

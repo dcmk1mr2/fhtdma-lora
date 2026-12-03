@@ -45,7 +45,8 @@ bool setChannel(uint8_t ch);  // fixed / sync channel
 bool setPower(int8_t dbm);
 float channelMHz(uint8_t ch);
 bool txBlockedNoCall();  // ham band and no `set mycall`: radio refuses to transmit
-bool txBlockedUnslotted();  // 915 band with hop off or local time: no fixed-channel transmit
+bool txBlockedUnslotted();
+bool rfIdWanted();  // a CW/RTTY station ID is due (ham band, stationid not lora)  // 915 band with hop off or local time: no fixed-channel transmit
 uint32_t airtimeUs(size_t len);
 
 bool hopping();             // currently running the TDMA/hop schedule
@@ -57,6 +58,7 @@ int64_t lastOwnTxSlot();    // last slot this node transmitted in one of its own
 struct Counters {
   uint32_t txOk, txFail, rxOk, rxCrc, queueFull, txLate, txOverrun;
   uint32_t txByType[9];  // packets started, by PktType (index 0 = unknown)
+  uint32_t rfIds;        // CW/RTTY station IDs sent
 };
 const Counters& counters();
 

@@ -21,6 +21,8 @@ enum class Band : uint8_t {
   Ham70 = 2,   // 70 cm, Part 97 amateur: 10 channels 433.1-434.9 MHz, station ID required
 };
 
+enum class StationId : uint8_t { Lora = 0, Cw = 1, Fsk = 2, Both = 3 };
+
 struct Settings {
   char call[11];          // net call sign, seeds the hop sequence
   uint8_t nodeId;         // 0..N-1 (slot owner id)
@@ -41,6 +43,8 @@ struct Settings {
   bool voiceOn;           // PTT sends Codec2 voice
   uint16_t voiceBitrate;  // Codec2 mode: 3200, 2400, 1600 or 1200
   Band band;
+  StationId stationId;    // amateur bands: how the node identifies (97.119)
+  uint32_t idFreqKHz;     // fixed CW/RTTY ID frequency, 0 = the fixed channel (set ch)
 };
 
 extern Settings g_settings;
@@ -60,6 +64,13 @@ const char* bandName(Band b);
 bool parseBand(const char* s, Band& out);
 inline bool bandIsHam(Band b) { return b == Band::Ham33 || b == Band::Ham70; }
 // Part 97 needs the operator's call sign: the default N-XXXX name doesn't count.
+// Station ID on the amateur bands. LoRa: the call sign in an ALIVE packet.
+// Cw / Fsk / Both: also a CW (20 wpm) and/or RTTY (45 baud, 170 Hz shift, ITA2)
+// "DE <mycall>" on a fixed frequency, so anyone can read it on an SDR.
+const char* stationIdName(StationId s);
+bool parseStationId(const char* s, StationId& out);
+float idFreqMHz();            // the frequency the CW/RTTY ID goes out on
+bool idFreqValid(uint32_t khz, Band b);
 bool myCallIsSet();          // mycall is set and has the shape of an amateur call sign
 bool looksLikeCall(const char* c);
 

@@ -246,13 +246,31 @@ Use a 70 cm antenna; never transmit without one.
 | 70cm | Part 97 amateur, licence needed | 10 × 200 kHz, 433.1-434.9 MHz (logical channel k uses k mod 10) |
 
 **Station ID.** Each node's `mycall` is its station ID. On a ham band the radio refuses to
-transmit until `mycall` is set (the default `N-XXXX` doesn't count). The call sign goes out
-as 8 bytes of plain ASCII in an ALIVE packet: 20 s after a node's last transmission, and at
-least every 9 minutes while it keeps transmitting (text or voice; the ID takes one voice
-packet's slot), plus in bytes 8-15 of every test packet. The call must look like an amateur
-call sign (e.g. W6MRR, KD2ABC-7); anything else counts as unset. This
-packet format is published here so the ID can be read: LoRa SF7, 125 kHz, CR 4/5,
-explicit header, CRC on, sync word 0x12; header byte 0 = type (7 = ALIVE), payload = call sign.
+transmit until `mycall` holds something that looks like a call sign (e.g. W6MRR, KD2ABC-7;
+the default `N-XXXX` doesn't count).
+
+By default (`set stationid both`) the node identifies in the clear on a **fixed, predictable
+frequency**: `DE <mycall>` in CW at 20 wpm, then in RTTY (45 baud, 170 Hz shift, ITA2,
+readable with fldigi or any RTTY decoder on an SDR). It does this every 9 minutes while it
+keeps transmitting, and 20 s after its last transmission. A node in a net transmits keepalives
+and beacons, so expect an ID about every 9 minutes per node.
+
+| Setting | ID |
+|---------|----|
+| `set stationid both` (default) | CW, then RTTY |
+| `set stationid cw` | CW only (about 4-6 s) |
+| `set stationid fsk` | RTTY only (about 3 s) |
+| `set stationid lora` | call sign in a LoRa ALIVE packet only (no fixed-frequency ID) |
+
+The ID frequency is the fixed channel unless you set one: **914.9 MHz on 33cm and 433.7 MHz
+on 70cm** by default (channel 63), or `set idfreq <MHz>` (inside the band; `set idfreq default`
+to go back). `status` shows the ID mode, frequency and how many IDs went out. The ID takes
+the node off the slot schedule for up to about 10 s. A net manager first flags it in its beacon
+so its deputies wait instead of taking over. The ID is never sent on the 915 band (Part 15).
+
+The call sign also rides in LoRa packets: 8 bytes of ASCII in ALIVE packets (header byte 0
+type 7) and in bytes 8-15 of test packets (LoRa SF7, 125 kHz, CR 4/5, explicit header, CRC
+on, sync word 0x12).
 
 **Things the firmware doesn't check, so you should:**
 - **Hardware:** 70cm needs the 433/470 MHz version of the board and a 70 cm antenna. A
@@ -302,6 +320,8 @@ set time <mode>      bench (default) | benchmaster | gps | local (local: ham ban
 set gps <rx> [tx] [pps]  GPS pins on the ESP32 (reboot to apply)
 set voice on|off     PTT sends Codec2 voice (default on)
 set codec <rate>     Codec2 3200, 2400 (default), 1600 or 1200
+set stationid <how>  ham bands: both (CW + RTTY, default) | cw | fsk | lora
+set idfreq <MHz>     CW/RTTY ID frequency (default: the fixed channel)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
 ```
@@ -383,6 +403,14 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.13.0:** Part 97 station ID by CW (20 wpm) and RTTY (45 baud, 170 Hz shift) on a fixed,
+settable frequency: `set stationid both|cw|fsk|lora` (default both) and `set idfreq <MHz>`
+(default: the fixed channel, 914.9 MHz on 33cm, 433.7 MHz on 70cm). Sent every 9 minutes
+while transmitting and 20 s after the last transmission, on the amateur bands only. Managers
+announce the ID in their beacon so deputies don't take over while they're off the air. The
+watchdog is 15 s and bench nodes keep sync for 25 s without a beacon, to ride out an ID.
+Talks to 0.12.x.
 
 **0.12.1:** follow-ups from a second (ChatGPT) review.
 - Clock discipline: small sync errors (under 1 ms) are slewed in over 0.5 s instead of

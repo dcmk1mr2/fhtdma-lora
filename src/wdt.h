@@ -4,7 +4,7 @@
 #include <Arduino.h>
 #include <esp_task_wdt.h>
 
-#define WDT_TIMEOUT_S 8
+#define WDT_TIMEOUT_S 15  // a CW + RTTY station ID blocks the radio task for up to ~10 s (reset in between)
 
 namespace wdt {
 inline void begin() {

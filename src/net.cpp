@@ -22,6 +22,8 @@ static const uint32_t MISSED_GIVE_UP = 12;     // non-deputy goes back to listen
 static const uint32_t N_CHANGE_LEAD = 3;       // frames of notice before N changes
 static const uint16_t N_MIN = 4;
 static const uint16_t N_MAX = 256;
+static const uint8_t FLAG_ID_PAUSE = 0x01;
+static const uint32_t ID_PAUSE_MS = 15000;  // CW + RTTY ID takes up to about 10 s
 
 // Beacon payload layout (max 42 bytes)
 enum : int {
@@ -34,7 +36,7 @@ enum : int {
   B_CHUNK = 17,   // 1  chunk index
   B_CHUNKS = 18,  // 1  chunk count
   B_DEP = 19,     // 3  deputy short addresses
-  B_FLAGS = 22,   // 1
+  B_FLAGS = 22,   // 1  bit 0: manager sends its CW/RTTY station ID next (off the air ~10 s)
   B_ACKID = 23,   // 4  join ack: permanent ID
   B_ACKADDR = 27, // 1  join ack: short address (ADDR_NONE = no ack, 0 = name taken)
   B_ENTRIES = 28, // 4 x 3: short address, first position, count
@@ -91,6 +93,7 @@ static uint32_t s_listenUntilMs = 0;
 static uint32_t s_claimAtMs = 0;
 static uint32_t s_missedBeacons = 0;
 static bool s_beaconThisFrame = false;
+static uint32_t s_idPauseUntilMs = 0;  // manager announced a station ID pause
 
 // member
 static uint32_t s_mgrId = 0;
@@ -445,7 +448,7 @@ static void managerBuildBeacon() {
   pl[B_CHUNK] = s_chunkIdx;
   pl[B_CHUNKS] = (uint8_t)chunks;
   memcpy(pl + B_DEP, s_deputies, 3);
-  pl[B_FLAGS] = 0;
+  pl[B_FLAGS] = radio::rfIdWanted() ? FLAG_ID_PAUSE : 0;
   pl[B_ACKADDR] = ADDR_NONE;
   if (s_ackCount) {
     Ack& a = s_acks[0];
@@ -569,6 +572,11 @@ static void memberOnFrame() {
   s_beaconThisFrame = false;
 
   int rank = myDeputyRank();
+  if (s_idPauseUntilMs && (int32_t)(millis() - s_idPauseUntilMs) < 0) {
+    s_missedBeacons = 0;  // the manager is sending its station ID, not gone
+    return;
+  }
+  s_idPauseUntilMs = 0;
   if (s_role == Role::Member && rank && s_missedBeacons >= MISSED_PER_DEPUTY * rank) {
     terminal::printAsync("* No beacon for %lu frames, deputy %d taking over as manager",
                          (unsigned long)s_missedBeacons, rank);
@@ -659,6 +667,7 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
   s_mgrId = mgrId;
   s_mgrAddr = src;
   memcpy(s_deputies, p + B_DEP, 3);
+  if (p[B_FLAGS] & FLAG_ID_PAUSE) s_idPauseUntilMs = (millis() + ID_PAUSE_MS) | 1;
   s_beaconThisFrame = true;
   s_missedBeacons = 0;
 
@@ -899,6 +908,11 @@ size_t managerOwnSlotBeacon(int64_t s, uint8_t* buf, size_t max) {
   }
   portEXIT_CRITICAL(&s_mux);
   return len;
+}
+
+bool beaconAnnouncesId(const uint8_t* pkt, size_t len) {
+  return len >= (size_t)(PKT_HEADER_LEN + B_LEN) && (pkt[0] & 0x3F) == PKT_NET &&
+         (pkt[PKT_HEADER_LEN + B_FLAGS] & FLAG_ID_PAUSE);
 }
 
 Role role() { return s_role; }

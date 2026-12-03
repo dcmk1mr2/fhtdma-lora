@@ -33,6 +33,8 @@ static void defaults() {
 #else
   g_settings.band = Band::Ism915;
 #endif
+  g_settings.stationId = StationId::Both;
+  g_settings.idFreqKHz = 0;
 }
 
 const char* pinUse(int p) {
@@ -107,7 +109,10 @@ void settingsLoad() {
   g_settings.micGainDb = prefs.getChar("mgain", g_settings.micGainDb);
   g_settings.voiceOn = prefs.getBool("voice", g_settings.voiceOn);
   g_settings.voiceBitrate = prefs.getUShort("codec", g_settings.voiceBitrate);
+  g_settings.stationId = (StationId)prefs.getUChar("sid", (uint8_t)g_settings.stationId);
+  g_settings.idFreqKHz = prefs.getULong("idf", g_settings.idFreqKHz);
   prefs.end();
+  if ((uint8_t)g_settings.stationId > (uint8_t)StationId::Both) g_settings.stationId = StationId::Both;
 
   if (g_settings.channel >= CH_COUNT) g_settings.channel = CH_DEFAULT;
   if (g_settings.nodeId == 255) g_settings.nodeId = 1;
@@ -149,6 +154,8 @@ void settingsSave() {
   prefs.putChar("mgain", g_settings.micGainDb);
   prefs.putBool("voice", g_settings.voiceOn);
   prefs.putUShort("codec", g_settings.voiceBitrate);
+  prefs.putUChar("sid", (uint8_t)g_settings.stationId);
+  prefs.putULong("idf", g_settings.idFreqKHz);
   prefs.end();
 }
 
@@ -204,6 +211,35 @@ bool looksLikeCall(const char* c) {
   for (int i = 0; i < d; i++)
     if (isalpha((unsigned char)base[i])) return true;
   return false;
+}
+
+const char* stationIdName(StationId s) {
+  switch (s) {
+    case StationId::Lora: return "lora";
+    case StationId::Cw: return "cw";
+    case StationId::Fsk: return "fsk";
+    case StationId::Both: return "both";
+  }
+  return "?";
+}
+
+bool parseStationId(const char* s, StationId& out) {
+  for (uint8_t i = 0; i <= (uint8_t)StationId::Both; i++)
+    if (!strcasecmp(s, stationIdName((StationId)i))) { out = (StationId)i; return true; }
+  return false;
+}
+
+bool idFreqValid(uint32_t khz, Band b) {
+  if (b == Band::Ham70) return khz >= 420000 && khz <= 450000;
+  if (b == Band::Ham33) return khz >= 902000 && khz <= 928000;
+  return false;
+}
+
+float idFreqMHz() {
+  if (g_settings.idFreqKHz && idFreqValid(g_settings.idFreqKHz, g_settings.band)) return g_settings.idFreqKHz / 1000.0f;
+  uint8_t ch = g_settings.channel;  // default: the fixed channel (914.9 MHz on 33cm, 433.7 MHz on 70cm)
+  if (g_settings.band == Band::Ham70) return CH70_BASE_MHZ + CH_STEP_MHZ * (ch % CH70_COUNT);
+  return CH_BASE_MHZ + CH_STEP_MHZ * ch;
 }
 
 bool myCallIsSet() { return g_settings.name[0] && looksLikeCall(g_settings.name); }

@@ -356,6 +356,15 @@ void printStatus(Print& out) {
                myCallIsSet() ? "" : "  ** set mycall: not transmitting **");
   else
     out.printf("Band:      915 (FCC Part 15.247 hopping), 127 channels 902.3-927.5 MHz\r\n");
+  if (bandIsHam(g_settings.band)) {
+    if (g_settings.stationId == StationId::Lora)
+      out.print("Station ID: call sign in LoRa ALIVE packets (set stationid both for CW + RTTY)\r\n");
+    else
+      out.printf("Station ID: DE %s by %s on %.3f MHz, every 9 min while transmitting and 20 s after; %lu sent%s\r\n",
+                 g_settings.name,
+                 g_settings.stationId == StationId::Cw ? "CW 20 wpm" : g_settings.stationId == StationId::Fsk ? "RTTY 45 bd/170 Hz" : "CW 20 wpm + RTTY 45 bd/170 Hz",
+                 idFreqMHz(), (unsigned long)radio::counters().rfIds, radio::rfIdWanted() ? ", due now" : "");
+  }
   out.printf("Radio:     SF%d BW%.0f kHz CR4/%d, preamble %d, %d-byte airtime %.1f ms, TX latency %ld us\r\n",
              LORA_SF, LORA_BW_KHZ, LORA_CR, LORA_PREAMBLE, PKT_MAX_LEN, radio::airtimeUs(PKT_MAX_LEN) / 1000.0f,
              (long)radio::txLatencyUs());

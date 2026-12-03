@@ -74,6 +74,8 @@ static void help() {
       "  set gps <rx> [tx] [pps]  GPS pins (rx = pin wired to GPS TX); reboot to apply\r\n"
       "  set voice on|off     PTT sends Codec2 voice to the net\r\n"
       "  set codec <rate>     Codec2 bit rate: 3200, 2400 (default), 1600 or 1200\r\n"
+      "  set stationid <how>  ham bands: both (CW + RTTY, default) | cw | fsk | lora (packet only)\r\n"
+      "  set idfreq <MHz>     CW/RTTY ID frequency, or 'default' (the fixed channel)\r\n"
       "  pinscan              find which GPIO a signal (e.g. GPS TX) is wired to\r\n"
       "  reboot               restart the board\r\n"
       "Settings are saved automatically.\r\n");
@@ -103,6 +105,8 @@ static void showSettings() {
   Serial.printf("  interval  %u ms\r\n", g_settings.testIntervalMs);
   Serial.printf("  time      %s\r\n", timeModeName(g_settings.timeMode));
   Serial.printf("  voice     %s, codec %u\r\n", g_settings.voiceOn ? "on" : "off", g_settings.voiceBitrate);
+  Serial.printf("  stationid %s, idfreq %.3f MHz%s\r\n", stationIdName(g_settings.stationId), idFreqMHz(),
+                bandIsHam(g_settings.band) ? "" : " (amateur bands only)");
   Serial.printf("  gps       rx %d, tx %d, pps %d  (-1 = not wired)\r\n", g_settings.gpsRx, g_settings.gpsTx,
                 g_settings.gpsPps);
 }
@@ -281,6 +285,30 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.voiceBitrate = (uint16_t)v;
+  } else if (!strcasecmp(key, "stationid")) {
+    StationId m;
+    if (!parseStationId(val, m)) {
+      Serial.print("stationid must be both, cw, fsk or lora\r\n");
+      return;
+    }
+    g_settings.stationId = m;
+    if (m != StationId::Lora)
+      Serial.printf("ID: DE %s by %s on %.3f MHz, every 9 min while transmitting and 20 s after the last transmission\r\n",
+                    g_settings.name, m == StationId::Cw ? "CW" : m == StationId::Fsk ? "RTTY" : "CW then RTTY", idFreqMHz());
+  } else if (!strcasecmp(key, "idfreq")) {
+    if (!strcasecmp(val, "default")) {
+      g_settings.idFreqKHz = 0;
+    } else {
+      float mhz = atof(val);
+      uint32_t khz = (uint32_t)(mhz * 1000.0f + 0.5f);
+      if (!idFreqValid(khz, g_settings.band)) {
+        Serial.printf("idfreq must be inside the %s band (%s)\r\n", bandName(g_settings.band),
+                      g_settings.band == Band::Ham70 ? "420-450 MHz" : g_settings.band == Band::Ham33 ? "902-928 MHz" : "915 has no ID");
+        return;
+      }
+      g_settings.idFreqKHz = khz;
+    }
+    Serial.printf("ID frequency %.3f MHz\r\n", idFreqMHz());
   } else if (!strcasecmp(key, "band")) {
     Band b;
     if (!parseBand(val, b)) {

@@ -266,3 +266,5 @@ int main() {
 
 // net.cpp asks whether voice is active (it freezes slot reclaim); no voice in the sim.
 namespace voice { bool activeRecently() { return false; } }
+// No station ID in the sim (915 band).
+namespace radio { bool rfIdWanted() { return false; } }

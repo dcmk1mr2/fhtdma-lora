@@ -150,7 +150,7 @@ bool synced() {
     case TimeMode::BenchMaster:
       return true;
     case TimeMode::Bench:
-      return syncAgeMs() < 15000;  // beacons every SYNC_PERIOD slots (4.5 s)
+      return syncAgeMs() < 25000;  // beacons every SYNC_PERIOD slots (4.5 s); rides out a master's ~10 s CW/RTTY ID
     case TimeMode::Gps:
       // Once the crystal's rate is learned (about 30 PPS edges), keep slot
       // timing through PPS gaps of up to 2 minutes: a few ppm of residual error
