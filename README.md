@@ -84,6 +84,13 @@ with `-Ports`.
 PuTTY window at 115200 8N1 for each COM port it finds. Edit the `PUTTY` line if putty.exe
 isn't in `C:\Program Files\PuTTY`.
 
+**Send one command to every board (Windows):** `send_all.bat <command>` from a Command
+Prompt in this folder, e.g. `send_all.bat set netmode managed` or `send_all.bat status`.
+It finds the boards like `upload_all` does, types the command into each one's terminal
+and prints each reply. `-Ports COM3,COM5` picks the ports yourself. Close PuTTY first (an
+open port shows as busy). Settings save on each board as usual; per-board settings such as
+`set mycall` still need one board at a time.
+
 If an upload stalls at "Connecting...", hold the PRG/BOOT button until it starts.
 On Windows the boards need the CP210x USB driver.
 
