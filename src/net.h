@@ -63,6 +63,7 @@ const char* nodeLabel(uint8_t addr);
 // Static mode: remember the call sign a node sent (ALIVE ident or test packet).
 void noteCall(uint8_t addr, const uint8_t* call8);
 void printStatus(Print& out);
+void printHopSet(Print& out);  // adaptive hop set: skipped channels
 void printWho(Print& out);
 void restart();           // drop out and listen again (after settings change)
 void nameChanged();       // apply a new display name with as little disruption as possible

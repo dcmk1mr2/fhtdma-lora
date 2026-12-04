@@ -4,6 +4,7 @@
 #include "packet.h"
 #include "pos.h"
 #include "apc.h"
+#include "hopseq.h"
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
@@ -46,6 +47,10 @@ enum : int {
   B_GRANT = 40,   // 1  0.16+: address that may use this frame's free positions (ADDR_NONE = none)
   B_TXPWR = 41,   // 1  0.18+: manager's TX power, dBm + 64 (0 = unknown)
   B_LEN2 = 42,
+  B_HSVER = 42,   // 1  0.19+, only when a hop set was ever set: hop set version (1-255)
+  B_HSFROM = 43,  // 4  slot (low 32 bits) from which it is in effect (next epoch boundary)
+  B_HSMASK = 47,  // 16 skipped channels, bit c of byte c/8
+  B_LEN3 = 63,
 };
 
 // ---------------------------------------------------------------------------
@@ -132,6 +137,26 @@ struct SlotReq {
 };
 static SlotReq s_reqs[4];
 static int s_reqNext = 0;
+
+// Adaptive hop set (manager decides, everyone follows; hopseq.h).
+static uint8_t s_hsVer = 0;       // 0 = never set: full set, no beacon bytes
+static uint8_t s_hsMask[16];
+static int64_t s_hsFrom = 0;
+static uint32_t s_hsSkipMs[127];  // manager: when each channel was skipped (0 = not)
+static uint32_t s_hsLastEvalMs = 0;
+static const uint32_t HS_EVAL_MS = 60000;            // look at the survey every minute
+static const uint32_t HS_REPROBE_MS = 30UL * 60 * 1000;  // skipped channels get a new chance after 30 min
+static const uint32_t HS_MIN_SLOTS = 30;            // survey slots needed before judging a channel
+
+static int64_t nowSlot();
+static void hopSetClear() {
+  uint8_t none[16] = {0};
+  s_hsVer = 0;
+  memset(s_hsMask, 0, sizeof(s_hsMask));
+  memset(s_hsSkipMs, 0, sizeof(s_hsSkipMs));
+  s_hsFrom = 0;
+  hopseq::setSkip(none, 0, nowSlot());
+}
 static int s_dirCursor = 0;
 
 // ---------------------------------------------------------------------------
@@ -235,6 +260,7 @@ static void resetSchedule() {
   memset(s_sch.owner, OWNER_FREE, sizeof(s_sch.owner));
   portEXIT_CRITICAL(&s_mux);
   for (auto& r : s_reqs) r = {ADDR_NONE, 0};
+  hopSetClear();
   s_haveMap = false;
   s_pendChunks = 0;
 }
@@ -297,6 +323,7 @@ static void becomeManager(bool keepMap) {
 
   if (!keepMap) {
     for (auto& e : s_dir) e.active = false;
+    hopSetClear();
   } else {
     // Taking over: make sure every slot owner has a directory entry, so
     // silent ones can be reclaimed later. Unknown names get a placeholder.
@@ -435,7 +462,7 @@ static void managerPickDeputies() {
 }
 
 static void managerBuildBeacon() {
-  uint8_t pl[B_LEN2];
+  uint8_t pl[B_LEN3];
   memset(pl, 0, sizeof(pl));
   put32(pl + B_MGRID, s_permId);
   // Free positions of the frame this beacon opens go to one node with a long
@@ -500,7 +527,14 @@ static void managerBuildBeacon() {
   s_chunkIdx = (uint8_t)((s_chunkIdx + 1) % chunks);
 
   uint8_t pkt[PKT_MAX_LEN];
-  size_t len = buildPkt(PKT_NET, s_sch.myAddr, pl, B_LEN2, pkt);
+  size_t plen = B_LEN2;
+  if (s_hsVer) {  // hop set: the whole mask in every beacon, so joiners pick it up
+    pl[B_HSVER] = s_hsVer;
+    put32(pl + B_HSFROM, (uint32_t)s_hsFrom);
+    memcpy(pl + B_HSMASK, s_hsMask, 16);
+    plen = B_LEN3;
+  }
+  size_t len = buildPkt(PKT_NET, s_sch.myAddr, pl, plen, pkt);
   portENTER_CRITICAL(&s_mux);
   memcpy(s_sch.beacon, pkt, len);
   s_sch.beaconLen = (uint8_t)len;
@@ -528,6 +562,53 @@ static void managerSendDirectory() {
   scheduleInFreeSlot(pkt, len);
 }
 
+// Manager: skip channels the survey finds busy (radio.cpp), so the whole net
+// hops around them. Changes take effect a few frames later, at an epoch
+// boundary, so every member has heard the new set in a beacon first.
+static void managerUpdateHopSet() {
+  uint32_t now = millis();
+  if (s_hsLastEvalMs && now - s_hsLastEvalMs < HS_EVAL_MS) return;
+  s_hsLastEvalMs = now ? now : 1;
+  uint8_t want[16] = {0};
+  if (g_settings.hopAdapt && g_settings.band != Band::Ham70) {
+    const radio::ChanStat* cs = radio::channelStats();
+    int cand[127], nc = 0;
+    for (int c = 0; c < 127; c++) {
+      if (c == g_settings.channel) continue;  // bench acquisition channel always stays
+      if (s_hsSkipMs[c]) {
+        if (now - s_hsSkipMs[c] < HS_REPROBE_MS) { cand[nc++] = c; continue; }
+        s_hsSkipMs[c] = 0;  // give it another chance: measure it afresh
+        radio::resetChannelStat((uint8_t)c);
+        continue;
+      }
+      if (cs[c].slots >= HS_MIN_SLOTS && 100u * cs[c].busy >= (uint32_t)g_settings.hopBusyPct * cs[c].slots) cand[nc++] = c;
+    }
+    // Busiest first; keep at most MAX_SKIP and a count of 1, 4, 7 ... (equal lanes).
+    auto pct = [&](int c) { return cs[c].slots ? (float)cs[c].busy / cs[c].slots : 1.0f; };
+    for (int i = 1; i < nc; i++)
+      for (int j = i; j > 0 && pct(cand[j]) > pct(cand[j - 1]); j--) {
+        int t = cand[j]; cand[j] = cand[j - 1]; cand[j - 1] = t;
+      }
+    if (nc > hopseq::MAX_SKIP) nc = hopseq::MAX_SKIP;
+    while (nc > 0 && (127 - nc) % 3) nc--;
+    for (int i = 0; i < nc; i++) want[cand[i] >> 3] |= (uint8_t)(1 << (cand[i] & 7));
+  }
+  if (!memcmp(want, s_hsMask, 16)) return;
+  int64_t s = nowSlot();
+  int64_t from = s + 3 * (int64_t)s_sch.n + 8;
+  if (!hopseq::setSkip(want, from, s)) return;
+  for (int c = 0; c < 127; c++) {
+    bool sk = (want[c >> 3] >> (c & 7)) & 1;
+    if (sk && !s_hsSkipMs[c]) s_hsSkipMs[c] = now ? now : 1;
+    if (!sk) s_hsSkipMs[c] = 0;
+  }
+  memcpy(s_hsMask, want, 16);
+  s_hsFrom = from;
+  s_hsVer = (uint8_t)(s_hsVer == 255 ? 1 : s_hsVer + 1);
+  terminal::printAsync("* Hop set v%u: skipping %d busy channel%s from slot %lld (scan for details)", s_hsVer,
+                       hopseq::skipCount(want), hopseq::skipCount(want) == 1 ? "" : "s", (long long)from);
+}
+
 static void managerOnFrame() {
   // Apply a pending N change once it has taken effect.
   int64_t s = nowSlot();
@@ -550,6 +631,7 @@ static void managerOnFrame() {
   portEXIT_CRITICAL(&s_mux);
   if (freeCount == 0) managerGrow();
   managerPickDeputies();
+  managerUpdateHopSet();
   managerBuildBeacon();
   // Two managers whose beacons land in the same slot can never hear each other
   // (half duplex). Listen instead of beaconing in about 1 frame in 8, never two
@@ -697,6 +779,21 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
   s_mgrAddr = src;
   memcpy(s_deputies, p + B_DEP, 3);
   if (p[B_FLAGS] & FLAG_ID_PAUSE) s_idPauseUntilMs = (millis() + ID_PAUSE_MS) | 1;
+  // Hop set.
+  if (plen >= B_LEN3 && p[B_HSVER]) {
+    if (p[B_HSVER] != s_hsVer) {
+      int64_t from = fromLow32(get32(p + B_HSFROM), ref);
+      if (hopseq::setSkip(p + B_HSMASK, from, nowSlot())) {
+        s_hsVer = p[B_HSVER];
+        memcpy(s_hsMask, p + B_HSMASK, 16);
+        s_hsFrom = from;
+        int k = hopseq::skipCount(s_hsMask);
+        terminal::printAsync("* Hop set v%u from the manager: %d channel%s skipped", s_hsVer, k, k == 1 ? "" : "s");
+      }
+    }
+  } else if (s_hsVer) {
+    hopSetClear();  // manager without a hop set (older firmware, or a new manager)
+  }
   // Grant of this frame's free positions (only when we know which frame it is).
   if (plen >= B_LEN2 && slot >= 0 && p[B_GRANT] != ADDR_NONE) {
     portENTER_CRITICAL(&s_mux);
@@ -1048,6 +1145,19 @@ const char* nodeLabel(uint8_t addr) {
   return b;
 }
 
+void printHopSet(Print& out) {
+  int k = hopseq::skipCount(s_hsMask);
+  if (!s_hsVer || !k) {
+    out.printf("Hop set:   all 127 channels%s\r\n",
+               g_settings.hopAdapt ? (s_role == Role::Manager ? " (adaptive: none busy enough to skip)" : "") : " (adaptive off)");
+    return;
+  }
+  out.printf("Hop set:   v%u, %d channels skipped from slot %lld:", s_hsVer, k, (long long)s_hsFrom);
+  for (int c = 0; c < 127; c++)
+    if ((s_hsMask[c >> 3] >> (c & 7)) & 1) out.printf(" %d", c);
+  out.print("\r\n");
+}
+
 void printStatus(Print& out) {
   out.printf("Net role:  %s, mode %s, ID %08lX, call %s\r\n", roleName(s_role),
              g_settings.netMode == NetMode::Static ? "static" : "managed", (unsigned long)s_permId, g_settings.name);
@@ -1064,6 +1174,7 @@ void printStatus(Print& out) {
       if (s_deputies[k] != ADDR_NONE) out.printf(" %u", s_deputies[k]);
     if (s_role != Role::Manager) out.printf("  missed beacons %lu", (unsigned long)s_missedBeacons);
     out.print("\r\n");
+    printHopSet(out);
   }
 }
 

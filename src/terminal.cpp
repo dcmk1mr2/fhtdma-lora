@@ -85,6 +85,8 @@ static void help() {
       "  set retries <n>      resend an unacknowledged text up to n times (0-5, default 2)\r\n"
       "  set apc on|off       adaptive TX power: just enough for the farthest node (default on)\r\n"
       "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
+      "  set hopadapt on|off  manager skips busy channels in the hop set (default on)\r\n"
+      "  set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)\r\n"
       "  set lbt <dBm>|off    listen before talk: skip own slot if the channel is above dBm (default -90)\r\n"
       "  set survey on|off    measure idle channels for the scan report (default on)\r\n"
       "  set pos <lat> <lon> [alt_m]  fixed position (no GPS), or: set pos gps\r\n"
@@ -125,6 +127,7 @@ static void showSettings() {
   Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
+  Serial.printf("  hopadapt  %s, hopbusy %u%%\r\n", g_settings.hopAdapt ? "on" : "off", g_settings.hopBusyPct);
   if (g_settings.lbtDbm) Serial.printf("  lbt       %d dBm, survey %s\r\n", g_settings.lbtDbm, g_settings.survey ? "on" : "off");
   else Serial.printf("  lbt       off, survey %s\r\n", g_settings.survey ? "on" : "off");
   Serial.printf("  stationid %s, idfreq %.3f MHz%s\r\n", stationIdName(g_settings.stationId), idFreqMHz(),
@@ -338,6 +341,20 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.apcMarginDb = (uint8_t)v;
+  } else if (!strcasecmp(key, "hopadapt")) {
+    if (!strcasecmp(val, "on")) g_settings.hopAdapt = true;
+    else if (!strcasecmp(val, "off")) g_settings.hopAdapt = false;
+    else {
+      Serial.print("usage: set hopadapt on|off\r\n");
+      return;
+    }
+  } else if (!strcasecmp(key, "hopbusy")) {
+    long v;
+    if (!parseNum(val, 5, 90, v)) {
+      Serial.print("hopbusy must be 5-90 (% of quiet slots busy)\r\n");
+      return;
+    }
+    g_settings.hopBusyPct = (uint8_t)v;
   } else if (!strcasecmp(key, "lbt")) {
     long v;
     if (!strcasecmp(val, "off")) g_settings.lbtDbm = 0;
@@ -671,6 +688,7 @@ static void printScan(bool all) {
     shown++;
   }
   if (!shown) Serial.print("(no busy channels seen)\r\n");
+  net::printHopSet(Serial);
   Serial.printf("Listen before talk: %s, %lu packets held for a later slot\r\n",
                 g_settings.lbtDbm ? "on" : "off", (unsigned long)radio::counters().lbtHeld);
 }

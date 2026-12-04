@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.18.0**.
+bench, from one board acting as time master. Current version: **0.19.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -300,10 +300,31 @@ for its next slot (`scan` and `stats` count these). The manager's beacon, bench 
 voice and station ID are sent regardless, so the net's timing doesn't depend on a quiet band.
 `set lbt off` disables it, `set survey off` stops the measuring.
 
-The hop pattern is not changed: every channel is still used equally (Part 15.247), and
-0.17 nodes work in a net with 0.16 nodes. Dropping busy channels from the hop set is
-possible later (at least 72 channels must stay so the 400 ms dwell limit holds with voice),
-but needs every node to agree on the set; the survey data shows whether it is worth it.
+### Adaptive hop set (0.19, managed nets)
+
+The manager looks at its survey every minute and skips channels that were busy in at least
+`set hopbusy` percent of quiet slots (default 20%, at least 30 slots measured). The skipped
+set rides in every beacon (21 extra bytes) and takes effect a few frames later at an epoch
+boundary, so all members switch together; `scan` and `status` show it. Skipped channels get
+a fresh look after 30 minutes. The bench acquisition channel (`set ch`) is never skipped,
+and 70 cm (10 frequencies) never adapts. `set hopadapt off` keeps all 127 channels.
+
+How it stays inside Part 15.247:
+
+- At most 31 channels are skipped, so at least 96 stay (the rule needs 50).
+- Allowed channels keep their own slots. A skipped channel's slot goes to an allowed
+  channel. Substitutes rotate so every allowed channel is used equally on average (within
+  0.3% in the host test). Each channel gets at most one extra slot in any three epochs, and
+  only where it doesn't already have 3 slots in a 20 s window. So no channel is used more
+  than 3 times in 20 s: 3 x 126 ms = 378 ms, under the 400 ms dwell limit even with voice.
+  `test/host/test_hopseq.cpp` checks this over a million slots.
+- A slot with no safe substitute stays silent. So does every skipped slot in the first two
+  epochs (about 36 s) after a change. That is about 0.02% of slots in steady state.
+
+Since allowed channels keep their slots, a node that hasn't heard the set yet still meets
+the net in most slots and picks the set up from the next beacon. **Every node in a net
+should run 0.19 once a hop set is active.** Older nodes still hop over all 127 channels and
+miss the slots that moved (up to a quarter of them).
 
 ## Adaptive TX power
 
@@ -462,6 +483,8 @@ set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
 set retries <0-5>    resend an unacknowledged text up to this many times (default 2)
 set lbt <dBm>|off    listen before talk threshold, -120..-40 (default -90)
 set apc on|off       adaptive TX power, never above set power (default on)
+set hopadapt on|off  manager skips busy channels in the hop set (default on)
+set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)
 set apcmargin <dB>   adaptive power margin above sensitivity, 5-40 (default 15)
 set survey on|off    idle-time channel measuring for scan (default on)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
@@ -550,6 +573,12 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.19.0:** adaptive hop set. The net manager skips channels its survey finds busy (up to 31,
+with the count chosen so the rest split into 3 equal lanes) and sends the set in every
+beacon (version, start slot, 16-byte mask). Skipped slots move to allowed channels without
+breaking the 400 ms / 20 s dwell limit or equal use (see "Adaptive hop set"). `set hopadapt`,
+`set hopbusy`. All nodes in a net should run 0.19 once a hop set is active.
 
 **0.18.0:** adaptive TX power. Nodes report their TX power (ALIVE byte 8, POS byte 37, TEST
 bytes 16-17, a trailing ACK byte, beacon byte 41); each node sends with just enough power for

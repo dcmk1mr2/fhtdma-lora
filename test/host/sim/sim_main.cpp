@@ -331,3 +331,16 @@ namespace voice { bool activeRecently() { return false; } }
 namespace radio { bool rfIdWanted() { return false; } }
 namespace pos { const char* distanceLabel(uint8_t) { return ""; } }
 namespace apc { int8_t nowDbm() { return 2; } }
+// Adaptive hop set: channels aren't modelled in the sim, so the survey is empty
+// and the mask stays clear.
+#include "../../../src/hopseq.h"
+#include "../../../src/radio.h"
+namespace hopseq {
+bool setSkip(const uint8_t*, int64_t, int64_t) { return true; }
+int skipCount(const uint8_t m[16]) { int n = 0; for (int c = 0; c < 127; c++) n += (m[c >> 3] >> (c & 7)) & 1; return n; }
+}
+namespace radio {
+static ChanStat s_noStats[127];
+const ChanStat* channelStats() { return s_noStats; }
+void resetChannelStat(uint8_t) {}
+}

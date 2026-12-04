@@ -74,6 +74,7 @@ struct ChanStat {
 };
 const ChanStat* channelStats();  // 127 entries (70 cm uses the first CH70_COUNT)
 void resetChannelStats();
+void resetChannelStat(uint8_t ch);
 const Counters& counters();
 
 }  // namespace radio

@@ -411,7 +411,10 @@ static void runSlotted() {
     pendingFromQueue = false;
     pendingOwn = false;
     pendingBeacon = false;
-    if (benchSync) {
+    if (!hopseq::txAllowed(slot)) {
+      // Adaptive hop set: a skipped channel's slot with no safe substitute
+      // (dwell limit) stays silent; just listen.
+    } else if (benchSync) {
       if (g_settings.timeMode == TimeMode::BenchMaster) {
         // Two masters beacon in the same sync slot and can never hear each other.
         // Listen instead in about 1 sync slot in 8 (never two in a row, so bench
@@ -687,6 +690,7 @@ bool hopping() { return s_hopping; }
 int64_t currentSlot() { return s_curSlot; }
 uint8_t currentChannel() { return s_curChannel; }
 int32_t txLatencyUs() { return s_txLatencyUs; }
+void resetChannelStat(uint8_t ch) { if (ch < 127) memset(&s_chan[ch], 0, sizeof(s_chan[ch])); }
 const ChanStat* channelStats() { return s_chan; }
 void resetChannelStats() { memset(s_chan, 0, sizeof(s_chan)); }
 int txQueueSpace() { return s_txQueue ? (int)uxQueueSpacesAvailable(s_txQueue) : 0; }
