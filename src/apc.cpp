@@ -7,7 +7,9 @@
 
 namespace apc {
 
-static const float SENSITIVITY_DBM = -123.0f;     // SF7, 125 kHz (SX1262 -124, SX1276 -123)
+// Sensitivity at 125 kHz: SF7 -123 dBm (SX1262 -124, SX1276 -123); about 3 dB
+// less per step down (SF6 -120, SF5 -117; SX1262 data sheet, rounded down).
+static float sensitivity(uint8_t sf) { return sf >= 7 ? -123.0f : sf == 6 ? -120.0f : -117.0f; }
 static const uint32_t KEEP_MS = 10UL * 60 * 1000;  // forget nodes not heard for 10 minutes
 static const uint32_t STEP_DOWN_MS = 30000;
 static const int8_t MIN_DBM = 2;                   // lowest `set power` accepts
@@ -51,7 +53,7 @@ static int8_t target() {
     }
   }
   if (s_far == ADDR_NONE) return cap;  // nobody to measure against: full power
-  float need = worst + SENSITIVITY_DBM + g_settings.apcMarginDb;
+  float need = worst + sensitivity(g_settings.sf) + g_settings.apcMarginDb;
   s_need = (int)ceilf(need);
   if (need >= cap) return cap;
   if (need <= MIN_DBM) return MIN_DBM;
@@ -93,6 +95,14 @@ void printStatus(Print& out) {
     out.printf("; farthest %s, path loss %.0f dB, needs %d dBm)\r\n", net::nodeLabel(s_far), s_link[s_far].lossDb, s_need);
   else
     out.print("; no power reports heard yet)\r\n");
+  // Could this net go faster? Margin at the farthest node with `set power`.
+  if (s_far != ADDR_NONE) {
+    float loss = s_link[s_far].lossDb;
+    out.print("Speed:     margin at full power to the farthest node:");
+    for (uint8_t sf = 7; sf >= 5; sf--)
+      out.printf(" SF%u %+.0f dB%s", sf, g_settings.powerDbm - loss - sensitivity(sf), sf == g_settings.sf ? " (now)" : "");
+    out.print(" (aim for 15+ before set sf 6 or 5 on every node)\r\n");
+  }
 }
 
 }  // namespace apc

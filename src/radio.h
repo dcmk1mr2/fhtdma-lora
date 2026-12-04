@@ -44,6 +44,9 @@ void setSlotFiller(SlotFiller f);
 
 bool setChannel(uint8_t ch);  // fixed / sync channel
 bool setPower(int8_t dbm);
+// Net-wide speed option (0.20): 7 (default), or 6 / 5 on SX1262 boards only.
+// Every node of a net must use the same value.
+bool setSpreadingFactor(uint8_t sf);
 float channelMHz(uint8_t ch);
 bool txBlockedNoCall();  // ham band and no `set mycall`: radio refuses to transmit
 bool txBlockedUnslotted();

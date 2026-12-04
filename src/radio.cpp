@@ -55,7 +55,8 @@ static Counters s_counters = {};
 
 static volatile int16_t s_pendingChannel = -1;  // set from main loop, applied by task
 static volatile int16_t s_pendingPower = -100;
-static int8_t s_powerNow = 0;  // power applied by setPower (adaptive); 0 = `set power`
+static int8_t s_powerNow = 0;
+static volatile int8_t s_pendingSf = 0;  // power applied by setPower (adaptive); 0 = `set power`
 
 static volatile bool s_hopping = false;
 static volatile bool s_unslottedBlocked = false;
@@ -275,6 +276,12 @@ static void applyPending() {
       tune((uint8_t)ch);
       startRx();
     }
+  }
+  int8_t sf = s_pendingSf;
+  if (sf) {
+    s_pendingSf = 0;
+    s_radio.setSpreadingFactor((uint8_t)sf);
+    if (s_state != State::Tx) startRx();
   }
   int16_t p = s_pendingPower;
   if (p != -100) {
@@ -553,17 +560,17 @@ static void boardRf() {
 static int configLoRa(bool boot) {
 #ifdef RADIO_SX1262
   // Sync word 0x12 maps to 0x1424 on the SX126x, which talks to SX127x private networks.
-  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, g_settings.sf, LORA_CR, LORA_SYNC_WORD,
                          s_powerNow ? s_powerNow : g_settings.powerDbm, LORA_PREAMBLE, s_tcxoV);
   if (st != RADIOLIB_ERR_NONE && boot && s_tcxoV != 0.0f) {
     // Some modules (E22 variants) use a plain crystal: retry without the TCXO.
     Serial.printf("Radio init with TCXO failed (code %d), retrying with crystal\r\n", st);
     s_tcxoV = 0.0f;
-    st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+    st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, g_settings.sf, LORA_CR, LORA_SYNC_WORD,
                        s_powerNow ? s_powerNow : g_settings.powerDbm, LORA_PREAMBLE, s_tcxoV);
   }
 #else
-  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, g_settings.sf, LORA_CR, LORA_SYNC_WORD,
                          s_powerNow ? s_powerNow : g_settings.powerDbm, LORA_PREAMBLE);
 #endif
   if (st != RADIOLIB_ERR_NONE) {
@@ -677,6 +684,16 @@ void setSlotFiller(SlotFiller f) { s_filler = f; }
 bool setChannel(uint8_t ch) {
   if (ch >= CH_COUNT) return false;
   s_pendingChannel = ch;
+  return true;
+}
+
+bool setSpreadingFactor(uint8_t sf) {
+#ifdef RADIO_SX1262
+  if (sf < 5 || sf > 7) return false;
+#else
+  if (sf != 7) return false;  // SX127x SF6 needs implicit header (fixed length): not supported
+#endif
+  s_pendingSf = (int8_t)sf;
   return true;
 }
 

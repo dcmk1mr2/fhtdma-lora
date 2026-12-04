@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.19.0**.
+bench, from one board acting as time master. Current version: **0.20.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -343,6 +343,29 @@ node sets it. CW/RTTY station ID always goes at `set power`.
 Nodes older than 0.18 don't report their power, so they are left out of the estimate. In a
 net that still has older nodes far away, use `set apc off` (or reflash them).
 
+### Faster spreading factor for close nets (0.20)
+
+`set sf 6` or `set sf 5` makes every packet shorter on air. The 140 ms slot plan stays the
+same, so the gain is less airtime, less dwell and less battery, not more throughput:
+
+| SF | 48-byte text | 70-byte voice | sensitivity | range vs SF7 |
+|----|--------------|---------------|-------------|--------------|
+| 7 (default) | 92 ms | 126 ms | -123 dBm | |
+| 6 | 55 ms | 73 ms | about -120 dBm | about 70% |
+| 5 | 31 ms | 42 ms | about -117 dBm | about 50% |
+
+Every node of a net must use the same SF, since a node on another SF hears nothing. So
+set it on each node, like the net call. SF6 and SF5 work on SX1262 boards only (Heltec V3,
+T-Beam SX1262, XIAO Wio, E22). The SX1276 needs a fixed-length header mode for SF6, so
+SX1276 boards stay on SF7 and can't join such a net. `status` shows the margin each SF
+would have to the farthest node at full power:
+
+```
+Speed:     margin at full power to the farthest node: SF7 +18 dB (now) SF6 +15 dB SF5 +12 dB
+```
+
+Aim for at least 15 dB before switching. Adaptive power uses the sensitivity of the SF in use.
+
 ## LilyGO T-Beam
 
 Build `tbeam` for the SX1276 radio or `tbeam_sx1262` for the SX1262 (the radio module's
@@ -483,6 +506,7 @@ set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
 set retries <0-5>    resend an unacknowledged text up to this many times (default 2)
 set lbt <dBm>|off    listen before talk threshold, -120..-40 (default -90)
 set apc on|off       adaptive TX power, never above set power (default on)
+set sf 7|6|5         spreading factor, the same on every node (6/5: SX1262 boards only)
 set hopadapt on|off  manager skips busy channels in the hop set (default on)
 set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)
 set apcmargin <dB>   adaptive power margin above sensitivity, 5-40 (default 15)
@@ -573,6 +597,11 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.20.0:** `set sf 7|6|5`, a net-wide speed option for nets with strong links (SX1262 boards).
+Shorter airtime in the same slot plan. `status` shows the margin each SF would have to the
+farthest node. Default stays SF7, so 0.20 nodes work with 0.19; a net on SF6/SF5 needs every
+node set the same.
 
 **0.19.0:** adaptive hop set. The net manager skips channels its survey finds busy (up to 31,
 with the count chosen so the rest split into 3 equal lanes) and sends the set in every

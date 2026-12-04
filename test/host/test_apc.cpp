@@ -25,6 +25,7 @@ int main() {
   g_settings.powerDbm = 20;
   g_settings.apc = true;
   g_settings.apcMarginDb = 15;
+  g_settings.sf = 7;
   run(2000);
   CHECK(apc::nowDbm() == 20 && g_radioDbm == 20, "no reports: full power, got %d", apc::nowDbm());
 

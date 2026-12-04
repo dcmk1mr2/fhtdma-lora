@@ -85,6 +85,7 @@ static void help() {
       "  set retries <n>      resend an unacknowledged text up to n times (0-5, default 2)\r\n"
       "  set apc on|off       adaptive TX power: just enough for the farthest node (default on)\r\n"
       "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
+      "  set sf 7|6|5         spreading factor, same on every node (6/5: SX1262 only, shorter range)\r\n"
       "  set hopadapt on|off  manager skips busy channels in the hop set (default on)\r\n"
       "  set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)\r\n"
       "  set lbt <dBm>|off    listen before talk: skip own slot if the channel is above dBm (default -90)\r\n"
@@ -127,6 +128,7 @@ static void showSettings() {
   Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
+  Serial.printf("  sf        %u\r\n", g_settings.sf);
   Serial.printf("  hopadapt  %s, hopbusy %u%%\r\n", g_settings.hopAdapt ? "on" : "off", g_settings.hopBusyPct);
   if (g_settings.lbtDbm) Serial.printf("  lbt       %d dBm, survey %s\r\n", g_settings.lbtDbm, g_settings.survey ? "on" : "off");
   else Serial.printf("  lbt       off, survey %s\r\n", g_settings.survey ? "on" : "off");
@@ -341,6 +343,19 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.apcMarginDb = (uint8_t)v;
+  } else if (!strcasecmp(key, "sf")) {
+    long v;
+    if (!parseNum(val, 5, 7, v) || !radio::setSpreadingFactor((uint8_t)v)) {
+#ifdef RADIO_SX1262
+      Serial.print("sf must be 7 (default), 6 or 5\r\n");
+#else
+      Serial.print("this radio (SX127x) supports sf 7 only\r\n");
+#endif
+      return;
+    }
+    g_settings.sf = (uint8_t)v;
+    Serial.printf("SF%u: every node in net %s must use the same (set sf %u on each). %s\r\n", g_settings.sf, g_settings.call,
+                  g_settings.sf, g_settings.sf < 7 ? "Shorter airtime, about 3 dB less range per step; SX1276 boards can't join." : "");
   } else if (!strcasecmp(key, "hopadapt")) {
     if (!strcasecmp(val, "on")) g_settings.hopAdapt = true;
     else if (!strcasecmp(val, "off")) g_settings.hopAdapt = false;

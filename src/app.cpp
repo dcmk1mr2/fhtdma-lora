@@ -398,7 +398,7 @@ void printStatus(Print& out) {
                  idFreqMHz(), (unsigned long)radio::counters().rfIds, radio::rfIdWanted() ? ", due now" : "");
   }
   out.printf("Radio:     SF%d BW%.0f kHz CR4/%d, preamble %d, %d-byte airtime %.1f ms, TX latency %ld us\r\n",
-             LORA_SF, LORA_BW_KHZ, LORA_CR, LORA_PREAMBLE, PKT_MAX_LEN, radio::airtimeUs(PKT_MAX_LEN) / 1000.0f,
+             g_settings.sf, LORA_BW_KHZ, LORA_CR, LORA_PREAMBLE, PKT_MAX_LEN, radio::airtimeUs(PKT_MAX_LEN) / 1000.0f,
              (long)radio::txLatencyUs());
   out.printf("Time mode: %s, %s (%s)", timeModeName(g_settings.timeMode), timebase::synced() ? "synced" : "NOT synced",
              timebase::qualityName(timebase::quality()));
