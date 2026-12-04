@@ -52,6 +52,8 @@ struct Settings {
   uint8_t textRetries;      // resend an unacknowledged text up to this many times (0-5)
   int8_t lbtDbm;            // listen before talk: hold a packet if the channel is above this (0 = off)
   bool survey;              // sample idle channels for the scan report
+  bool apc;                 // adaptive TX power (never above powerDbm)
+  uint8_t apcMarginDb;      // adaptive power: dB above sensitivity at the farthest node
 };
 
 extern Settings g_settings;

@@ -1,5 +1,6 @@
 #include "msg.h"
 #include "app.h"
+#include "apc.h"
 #include "config.h"
 #include "net.h"
 #include "packet.h"
@@ -323,9 +324,10 @@ void loop() {
   // Unslotted (hop off on a ham band): no own slot, send ACKs after a short
   // random delay so several receivers don't all answer at once.
   if (!radio::hopping() && s_ackCount && now - s_ackFirstMs >= s_ackJitterMs) {
-    uint8_t pl[ACK_MAX_ENTRIES * 3];
-    size_t n = takeAck(pl, sizeof(pl));
+    uint8_t pl[ACK_MAX_ENTRIES * 3 + 1];
+    size_t n = takeAck(pl, ACK_MAX_ENTRIES * 3);
     if (n) {
+      pl[n++] = apc::enc(apc::nowDbm());
       uint8_t buf[PKT_MAX_LEN];
       PktHeader h = {PKT_ACK, netTag(), net::myAddr(), 0, 0};
       size_t len = pktEncode(h, pl, n, buf, sizeof(buf));

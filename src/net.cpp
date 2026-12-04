@@ -3,6 +3,7 @@
 #include "config.h"
 #include "packet.h"
 #include "pos.h"
+#include "apc.h"
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
@@ -43,7 +44,7 @@ enum : int {
   B_ENTRIES = 28, // 4 x 3: short address, first position, count
   B_LEN = 40,     // shortest beacon accepted (0.15 and older send 40 bytes)
   B_GRANT = 40,   // 1  0.16+: address that may use this frame's free positions (ADDR_NONE = none)
-  B_RSVD = 41,    // 1  reserved, 0
+  B_TXPWR = 41,   // 1  0.18+: manager's TX power, dBm + 64 (0 = unknown)
   B_LEN2 = 42,
 };
 
@@ -440,6 +441,7 @@ static void managerBuildBeacon() {
   // Free positions of the frame this beacon opens go to one node with a long
   // text waiting (round robin when several ask).
   pl[B_GRANT] = ADDR_NONE;
+  pl[B_TXPWR] = apc::enc(apc::nowDbm());
   for (int k = 0; k < 4; k++) {
     SlotReq& r = s_reqs[(s_reqNext + k) % 4];
     if (r.addr != ADDR_NONE && r.untilFrame && (int32_t)(r.untilFrame - s_frameCount) >= 0) {

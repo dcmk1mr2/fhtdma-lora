@@ -330,3 +330,4 @@ namespace voice { bool activeRecently() { return false; } }
 // No station ID in the sim (915 band).
 namespace radio { bool rfIdWanted() { return false; } }
 namespace pos { const char* distanceLabel(uint8_t) { return ""; } }
+namespace apc { int8_t nowDbm() { return 2; } }

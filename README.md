@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.17.0**.
+bench, from one board acting as time master. Current version: **0.18.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -305,6 +305,23 @@ The hop pattern is not changed: every channel is still used equally (Part 15.247
 possible later (at least 72 channels must stay so the 400 ms dwell limit holds with voice),
 but needs every node to agree on the set; the survey data shows whether it is worth it.
 
+## Adaptive TX power
+
+The spreading factor stays SF7: at SF8 a 48-byte packet takes about 175 ms and doesn't fit
+a 140 ms slot, and 250 kHz bandwidth would break the 50-channel rule of Part 15.247. So the
+"adaptive data rate" part that fits is power. Every node tells the power it sends with
+(in keepalives, position reports, test pings, acknowledgements and the manager's beacon).
+From that and the signal it receives, each node estimates the path loss to every node of
+its net and sends with just enough power for the farthest one to receive it at sensitivity
+(-123 dBm at SF7) plus `set apcmargin` (default 15 dB). It never exceeds `set power`, goes
+up at once when a far node shows up, and comes down 2 dB per 30 s. Nodes not heard for 10
+minutes are forgotten; with nobody to measure it uses `set power`. On the amateur bands this
+is also the "minimum power necessary" of 97.313. `status` shows the power in use and which
+node sets it. CW/RTTY station ID always goes at `set power`.
+
+Nodes older than 0.18 don't report their power, so they are left out of the estimate. In a
+net that still has older nodes far away, use `set apc off` (or reflash them).
+
 ## LilyGO T-Beam
 
 Build `tbeam` for the SX1276 radio or `tbeam_sx1262` for the SX1262 (the radio module's
@@ -431,7 +448,7 @@ set n <2-256>        starting N if this node starts the net (static mode: N for 
 set id <0..N-1>      static mode only: node ID = slot (unique per node)
 set hop on|off       TDMA + hopping (default on; needs bench or gps time)
 set ch <0-126>       fixed channel when hop is off (ham bands only); bench acquisition channel
-set power <dBm>      TX power, 2-17 (SX1276) or 2-22 (SX1262), default 2
+set power <dBm>      maximum TX power, 2-17 (SX1276) or 2-22 (SX1262), default 2
 set interval <ms>    test ping interval when hop is off
 set time <mode>      bench (default) | benchmaster | gps | local (local: ham bands only)
 set gps <rx> [tx] [pps]  GPS pins on the ESP32 (reboot to apply)
@@ -444,6 +461,8 @@ set posecho <how>    line (default) | csv | off: how received reports print
 set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
 set retries <0-5>    resend an unacknowledged text up to this many times (default 2)
 set lbt <dBm>|off    listen before talk threshold, -120..-40 (default -90)
+set apc on|off       adaptive TX power, never above set power (default on)
+set apcmargin <dB>   adaptive power margin above sensitivity, 5-40 (default 15)
 set survey on|off    idle-time channel measuring for scan (default on)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
@@ -520,15 +539,23 @@ src/voice.*        Codec2 push-to-talk: encode, floor control, jitter buffer, de
 src/net.*          net manager: listen, join, slot map, N growth, call signs, failover
 src/pmu.*          T-Beam power chip (AXP192/AXP2101): powers the radio and GPS
 src/pos.*          position reports: when to send, encode/decode, pos command, distances
+src/apc.*          adaptive TX power: path loss per node, power for the farthest one
 src/msg.*          text acknowledgements, retries, duplicate filter, @CALL addressing, long texts
 test/host/         host test for the hop sequence:
                    g++ -std=c++17 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto
 test/host/test_msg.cpp  text ACK/retry logic (build line at the top of the file)
+test/host/test_apc.cpp  adaptive power logic
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
                    names, failover, two nets merging, long-text slot grants); see sim_main.cpp for the build
 ```
 
 ## Version history
+
+**0.18.0:** adaptive TX power. Nodes report their TX power (ALIVE byte 8, POS byte 37, TEST
+bytes 16-17, a trailing ACK byte, beacon byte 41); each node sends with just enough power for
+its farthest node plus `set apcmargin` (default 15 dB), never above `set power`. SF stays 7
+(slower SFs don't fit the 140 ms slot). `set apc off` restores fixed power. Works with 0.17,
+but older nodes don't report power and are left out of the estimate.
 
 **0.17.0:** idle-time channel survey and listen before talk. Every node measures each hop
 channel in slots where its net is quiet and notes packets from other LoRa nets; `scan` shows

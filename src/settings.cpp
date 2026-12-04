@@ -40,6 +40,8 @@ static void defaults() {
   g_settings.textRetries = 2;
   g_settings.lbtDbm = -90;
   g_settings.survey = true;
+  g_settings.apc = true;
+  g_settings.apcMarginDb = 15;
   g_settings.posFixed = false;
   g_settings.posLatE7 = g_settings.posLonE7 = g_settings.posAltCm = 0;
 }
@@ -123,6 +125,9 @@ void settingsLoad() {
   g_settings.textRetries = prefs.getUChar("tretry", g_settings.textRetries);
   g_settings.lbtDbm = prefs.getChar("lbt", g_settings.lbtDbm);
   g_settings.survey = prefs.getBool("survey", g_settings.survey);
+  g_settings.apc = prefs.getBool("apc", g_settings.apc);
+  g_settings.apcMarginDb = prefs.getUChar("apcm", g_settings.apcMarginDb);
+  if (g_settings.apcMarginDb < 5 || g_settings.apcMarginDb > 40) g_settings.apcMarginDb = 15;
   g_settings.posFixed = prefs.getBool("pfix", g_settings.posFixed);
   g_settings.posLatE7 = (int32_t)prefs.getULong("plat", (uint32_t)g_settings.posLatE7);
   g_settings.posLonE7 = (int32_t)prefs.getULong("plon", (uint32_t)g_settings.posLonE7);
@@ -181,6 +186,8 @@ void settingsSave() {
   prefs.putUChar("tretry", g_settings.textRetries);
   prefs.putChar("lbt", g_settings.lbtDbm);
   prefs.putBool("survey", g_settings.survey);
+  prefs.putBool("apc", g_settings.apc);
+  prefs.putUChar("apcm", g_settings.apcMarginDb);
   prefs.putBool("pfix", g_settings.posFixed);
   prefs.putULong("plat", (uint32_t)g_settings.posLatE7);
   prefs.putULong("plon", (uint32_t)g_settings.posLonE7);

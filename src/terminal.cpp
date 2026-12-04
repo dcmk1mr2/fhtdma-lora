@@ -72,7 +72,7 @@ static void help() {
       "  set id <0..N-1>      static mode only: node ID = slot (unique per node)\r\n"
       "  set hop on|off       TDMA + frequency hopping (needs bench or gps time)\r\n"
       "  set ch <0-126>       fixed channel when hop is off, and bench sync channel\r\n"
-      "  set power <dBm>      TX power, 2-17 (SX1276) or 2-22 (SX1262)\r\n"
+      "  set power <dBm>      maximum TX power, 2-17 (SX1276) or 2-22 (SX1262)\r\n"
       "  set interval <ms>    test ping interval when hop is off (200-60000)\r\n"
       "  set time <mode>      local | bench | benchmaster | gps\r\n"
       "  set gps <rx> [tx] [pps]  GPS pins (rx = pin wired to GPS TX); reboot to apply\r\n"
@@ -83,6 +83,8 @@ static void help() {
       "  set posint <s>       position report at least every s seconds (10-3600, 0 = off)\r\n"
       "  set posecho <how>    received reports on the terminal: line | csv | off\r\n"
       "  set retries <n>      resend an unacknowledged text up to n times (0-5, default 2)\r\n"
+      "  set apc on|off       adaptive TX power: just enough for the farthest node (default on)\r\n"
+      "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
       "  set lbt <dBm>|off    listen before talk: skip own slot if the channel is above dBm (default -90)\r\n"
       "  set survey on|off    measure idle channels for the scan report (default on)\r\n"
       "  set pos <lat> <lon> [alt_m]  fixed position (no GPS), or: set pos gps\r\n"
@@ -111,7 +113,8 @@ static void showSettings() {
   Serial.printf("  id        %u%s\r\n", g_settings.nodeId, stat ? "" : " (static mode only)");
   Serial.printf("  hop       %s\r\n", g_settings.hop ? "on" : "off");
   Serial.printf("  ch        %u\r\n", g_settings.channel);
-  Serial.printf("  power     %d dBm\r\n", g_settings.powerDbm);
+  Serial.printf("  power     %d dBm max, adaptive %s (margin %u dB)\r\n", g_settings.powerDbm, g_settings.apc ? "on" : "off",
+                g_settings.apcMarginDb);
   Serial.printf("  interval  %u ms\r\n", g_settings.testIntervalMs);
   Serial.printf("  time      %s\r\n", timeModeName(g_settings.timeMode));
   Serial.printf("  voice     %s, codec %u\r\n", g_settings.voiceOn ? "on" : "off", g_settings.voiceBitrate);
@@ -321,6 +324,20 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.posIntervalSec = (uint16_t)v;
+  } else if (!strcasecmp(key, "apc")) {
+    if (!strcasecmp(val, "on")) g_settings.apc = true;
+    else if (!strcasecmp(val, "off")) g_settings.apc = false;
+    else {
+      Serial.print("usage: set apc on|off\r\n");
+      return;
+    }
+  } else if (!strcasecmp(key, "apcmargin")) {
+    long v;
+    if (!parseNum(val, 5, 40, v)) {
+      Serial.print("apcmargin must be 5-40 dB\r\n");
+      return;
+    }
+    g_settings.apcMarginDb = (uint8_t)v;
   } else if (!strcasecmp(key, "lbt")) {
     long v;
     if (!strcasecmp(val, "off")) g_settings.lbtDbm = 0;

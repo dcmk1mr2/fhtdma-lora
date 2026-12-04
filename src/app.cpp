@@ -10,6 +10,7 @@
 #include "net.h"
 #include "pos.h"
 #include "msg.h"
+#include "apc.h"
 
 namespace app {
 
@@ -102,6 +103,7 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
     case PKT_TEST: {
       track(h.src, h.seq, info.rssi, info.snr);
       if (plen >= 16) net::noteCall(h.src, p + 8);  // sender's call sign rides in bytes 8-15
+      if (plen >= 18 && p[16] == 0xA5) apc::onHeard(h.src, p[17], info.rssi, info.snr);
       char line[200];
       int l = snprintf(line, sizeof(line), "RX test  src=%-8s seq=%5u%s rssi=%6.1f snr=%5.1f", net::nodeLabel(h.src), h.seq, where,
                        info.rssi, info.snr);
@@ -166,15 +168,21 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
     }
     case PKT_ALIVE:
       if (plen >= 8) net::noteCall(h.src, p);  // static-mode ident: the sender's call sign
+      if (plen >= 9) apc::onHeard(h.src, p[8], info.rssi, info.snr);
+      break;
+    case PKT_NET:
+      if (plen >= 42) apc::onHeard(h.src, p[41], info.rssi, info.snr);  // manager's TX power
       break;
     case PKT_VOICE:
       voice::onPacket(h.src, h.seq, h.flags, p, plen);
       break;
     case PKT_POS:
       pos::onPacket(h.src, p, plen, info.rssi, info.snr);
+      if (plen >= pos::PAYLOAD_LEN + 1) apc::onHeard(h.src, p[pos::PAYLOAD_LEN], info.rssi, info.snr);
       break;
     case PKT_ACK:
       msg::onAck(h.src, p, plen);
+      if (plen % 3 == 1) apc::onHeard(h.src, p[plen - 1], info.rssi, info.snr);
       break;
     default:
       break;
@@ -195,8 +203,18 @@ static size_t buildTest(uint8_t* out, size_t max, int& stampOffset) {
   for (size_t i = 8; i < sizeof(payload); i++) payload[i] = (uint8_t)i;
   memset(payload + 8, 0, 8);
   memcpy(payload + 8, g_settings.name, strnlen(g_settings.name, 8));  // our call sign
+  payload[16] = 0xA5;  // marker (older nodes have filler here), then our TX power
+  payload[17] = apc::enc(apc::nowDbm());
   stampOffset = PKT_HEADER_LEN;
   return buildPacket(PKT_TEST, nextSeq(), payload, sizeof(payload), out, max);
+}
+
+// Keepalive / LoRa station ID: call sign (8 bytes) + TX power (0.18+).
+static size_t buildAlive(uint8_t* buf, size_t max) {
+  uint8_t pl[9] = {0};
+  memcpy(pl, g_settings.name, strnlen(g_settings.name, 8));
+  pl[8] = apc::enc(apc::nowDbm());
+  return buildPacket(PKT_ALIVE, 0, pl, sizeof(pl), buf, max);
 }
 
 static size_t buildBeacon(uint8_t* out, size_t max, int& stampOffset) {
@@ -208,28 +226,30 @@ static size_t buildBeacon(uint8_t* out, size_t max, int& stampOffset) {
 static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_t max, int& stampOffset) {
   if (kind == radio::SlotKind::Sync) return buildBeacon(buf, max, stampOffset);
   if (kind == radio::SlotKind::Id) {  // Part 97 station ID: our call sign
-    uint8_t call8[8] = {0};
-    memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
-    return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
+    return buildAlive(buf, max);
   }
   // Acknowledgements for texts we heard go first: the sender is waiting.
   {
-    uint8_t pl[msg::ACK_MAX_ENTRIES * 3];
-    size_t n = msg::takeAck(pl, sizeof(pl));
-    if (n) return buildPacket(PKT_ACK, 0, pl, n, buf, max);
+    uint8_t pl[msg::ACK_MAX_ENTRIES * 3 + 1];
+    size_t n = msg::takeAck(pl, msg::ACK_MAX_ENTRIES * 3);
+    if (n) {
+      pl[n++] = apc::enc(apc::nowDbm());  // trailing TX power byte (older nodes skip it)
+      return buildPacket(PKT_ACK, 0, pl, n, buf, max);
+    }
   }
   if (s_testMode) return buildTest(buf, max, stampOffset);
   // Position report when one is due (also our keepalive and, on ham bands, ID).
   {
-    uint8_t pl[pos::PAYLOAD_LEN];
-    size_t n = pos::takeReady(pl, sizeof(pl));
-    if (n) return buildPacket(PKT_POS, 0, pl, n, buf, max);
+    uint8_t pl[pos::PAYLOAD_LEN + 1];
+    size_t n = pos::takeReady(pl, pos::PAYLOAD_LEN);
+    if (n) {
+      pl[n++] = apc::enc(apc::nowDbm());  // byte 37: TX power (older nodes read 37 bytes)
+      return buildPacket(PKT_POS, 0, pl, n, buf, max);
+    }
   }
   // Static mode: send our call sign every 10 frames so others can show it.
   if (g_settings.netMode == NetMode::Static && slot - radio::lastOwnTxSlot() >= (int64_t)10 * net::currentN()) {
-    uint8_t call8[8] = {0};
-    memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
-    return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
+    return buildAlive(buf, max);
   }
   // Idle manager: repeat the beacon in our own slot every 2nd frame, so two
   // managers whose position-0 beacons collide still hear each other.
@@ -241,9 +261,7 @@ static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_
   // It carries our call sign too (station ID on the ham bands).
   if (g_settings.netMode == NetMode::Managed &&
       slot - radio::lastOwnTxSlot() >= (int64_t)10 * net::currentN()) {
-    uint8_t call8[8] = {0};
-    memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
-    return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
+    return buildAlive(buf, max);
   }
   return 0;
 }
@@ -360,7 +378,7 @@ void printStatus(Print& out) {
     out.print("\r\n");
   }
   net::printStatus(out);
-  out.printf("Power:     %d dBm\r\n", g_settings.powerDbm);
+  apc::printStatus(out);
   if (g_settings.band == Band::Ham70)
     out.printf("Band:      70cm amateur (Part 97), %u channels %.1f-%.1f MHz, ID: %s%s\r\n", CH70_COUNT,
                CH70_BASE_MHZ, CH70_BASE_MHZ + CH_STEP_MHZ * (CH70_COUNT - 1), g_settings.name,

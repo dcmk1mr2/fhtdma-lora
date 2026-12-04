@@ -13,6 +13,7 @@
 #include "pmu.h"
 #include "pos.h"
 #include "msg.h"
+#include "apc.h"
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
@@ -81,6 +82,7 @@ void loop() {
   app::loop();
   pos::loop();
   msg::loop();
+  apc::loop();
   terminal::loop();
   display::loop();
   audio::loop();
