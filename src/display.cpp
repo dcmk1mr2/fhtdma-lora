@@ -38,6 +38,13 @@ void begin() {
 void loop() {
   if (!s_ok || (int32_t)(millis() - s_nextMs) < 0) return;
   s_nextMs = millis() + 1000;
+  static bool off = false;
+  if (g_settings.powerSave != off) {  // power save: OLED off
+    off = g_settings.powerSave;
+    if (off) s_oled.displayOff();
+    else s_oled.displayOn();
+  }
+  if (off) return;
 
   gps::Summary g = gps::summary();
   char line[40];

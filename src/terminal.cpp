@@ -85,6 +85,7 @@ static void help() {
       "  set retries <n>      resend an unacknowledged text up to n times (0-5, default 2)\r\n"
       "  set apc on|off       adaptive TX power: just enough for the farthest node (default on)\r\n"
       "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
+      "  set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off\r\n"
       "  set sf 7|6|5         spreading factor, same on every node (6/5: SX1262 only, shorter range)\r\n"
       "  set hopadapt on|off  manager skips busy channels in the hop set (default on)\r\n"
       "  set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)\r\n"
@@ -128,7 +129,7 @@ static void showSettings() {
   Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
-  Serial.printf("  sf        %u\r\n", g_settings.sf);
+  Serial.printf("  sf        %u, powersave %s\r\n", g_settings.sf, g_settings.powerSave ? "on" : "off");
   Serial.printf("  hopadapt  %s, hopbusy %u%%\r\n", g_settings.hopAdapt ? "on" : "off", g_settings.hopBusyPct);
   if (g_settings.lbtDbm) Serial.printf("  lbt       %d dBm, survey %s\r\n", g_settings.lbtDbm, g_settings.survey ? "on" : "off");
   else Serial.printf("  lbt       off, survey %s\r\n", g_settings.survey ? "on" : "off");
@@ -343,6 +344,16 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.apcMarginDb = (uint8_t)v;
+  } else if (!strcasecmp(key, "powersave")) {
+    if (!strcasecmp(val, "on")) g_settings.powerSave = true;
+    else if (!strcasecmp(val, "off")) g_settings.powerSave = false;
+    else {
+      Serial.print("usage: set powersave on|off\r\n");
+      return;
+    }
+    if (g_settings.powerSave)
+      Serial.printf("Power save on: radio listens only when needed, display off%s\r\n",
+                    g_settings.voiceOn ? " (CPU stays at 240 MHz while voice is on: set voice off for 80 MHz)" : ", CPU 80 MHz");
   } else if (!strcasecmp(key, "sf")) {
     long v;
     if (!parseNum(val, 5, 7, v) || !radio::setSpreadingFactor((uint8_t)v)) {

@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.20.0**.
+bench, from one board acting as time master. Current version: **0.21.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -366,6 +366,27 @@ Speed:     margin at full power to the farthest node: SF7 +18 dB (now) SF6 +15 d
 
 Aim for at least 15 dB before switching. Adaptive power uses the sensitivity of the SF in use.
 
+## Power save for balloon and tracker nodes (0.21)
+
+`set powersave on` is for a node that mostly sends position reports and rarely talks:
+
+- **Radio:** in slots where it has nothing to send, the radio goes to standby instead of
+  listening (SX1262 about 0.6 mA instead of about 5 mA, SX1276 1.6 instead of about 11 mA).
+  It still listens to the manager's beacon (position 0) and bench sync slots, so it stays
+  in time and in the net. It also hears every slot of one frame in 8 (positions, the
+  directory, power reports) and every slot for two frames after it sends a text, for the
+  acknowledgements. A manager, or a node still joining, always listens. `status` shows the
+  share of slots slept (about three quarters in a net of 8).
+- **CPU:** 80 MHz instead of 240, and the main loop pauses 4 ms per pass so the idle task can
+  run. The CPU change only applies with `set voice off`, since Codec2 needs the speed.
+- **Display:** the OLED is switched off.
+
+Position reports, adaptive power and the station ID work as usual. What it does not do yet
+is sleep the ESP32 between slots (light sleep) or put the GPS into its own power-save mode.
+Both need current measurements on the real board before they are safe to turn on. Texts
+sent to a sleeping node still arrive if they are retried in a frame it listens to. For a
+node you talk to often, leave power save off.
+
 ## LilyGO T-Beam
 
 Build `tbeam` for the SX1276 radio or `tbeam_sx1262` for the SX1262 (the radio module's
@@ -506,6 +527,7 @@ set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
 set retries <0-5>    resend an unacknowledged text up to this many times (default 2)
 set lbt <dBm>|off    listen before talk threshold, -120..-40 (default -90)
 set apc on|off       adaptive TX power, never above set power (default on)
+set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off
 set sf 7|6|5         spreading factor, the same on every node (6/5: SX1262 boards only)
 set hopadapt on|off  manager skips busy channels in the hop set (default on)
 set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)
@@ -597,6 +619,11 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.21.0:** `set powersave on` for balloon and tracker nodes. The radio stands by in slots
+that don't matter (it keeps beacons, sync, one full frame in 8, and the ACK window after a
+text), the CPU runs at 80 MHz when voice is off, and the OLED is off. `status` shows the
+share of slots slept. Works with 0.20 nodes.
 
 **0.20.0:** `set sf 7|6|5`, a net-wide speed option for nets with strong links (SX1262 boards).
 Shorter airtime in the same slot plan. `status` shows the margin each SF would have to the

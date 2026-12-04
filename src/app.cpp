@@ -431,6 +431,11 @@ void printStatus(Print& out) {
                bandIsHam(g_settings.band) ? "" : ", receive only on 915");
   }
   msg::printStatus(out);
+  if (g_settings.powerSave) {
+    const radio::Counters& c = radio::counters();
+    out.printf("Power save: on, radio asleep in %.0f%% of slots, CPU %lu MHz, display off\r\n",
+               c.slots ? 100.0 * c.slotsAsleep / c.slots : 0.0, (unsigned long)getCpuFrequencyMhz());
+  }
   out.printf("Test mode: %s\r\n", s_testMode ? "on" : "off");
   audio::printStatus(out);
   voice::printStatus(out);

@@ -56,7 +56,8 @@ static Counters s_counters = {};
 static volatile int16_t s_pendingChannel = -1;  // set from main loop, applied by task
 static volatile int16_t s_pendingPower = -100;
 static int8_t s_powerNow = 0;
-static volatile int8_t s_pendingSf = 0;  // power applied by setPower (adaptive); 0 = `set power`
+static volatile int8_t s_pendingSf = 0;
+static int64_t s_listenAllUntil = 0;  // power save: hear every slot until then (ACKs, after a text)  // power applied by setPower (adaptive); 0 = `set power`
 
 static volatile bool s_hopping = false;
 static volatile bool s_unslottedBlocked = false;
@@ -217,6 +218,8 @@ static void startTx(TxItem& it) {
     } else {
       s_lastOtherTxMs = millis();
       s_txSinceId = true;
+      // Power save: stay awake for the ACKs of a text (two frames and a bit).
+      if (ty == PKT_TEXT && s_hopping) s_listenAllUntil = s_curSlot + 2 * (int64_t)net::currentN() + 4;
     }
   } else {
     s_counters.txFail++;
@@ -490,6 +493,25 @@ static void runSlotted() {
       }
     }
     txAtNet = slotStart + GUARD_US / 2;
+    s_counters.slots++;
+    // Power save (balloon / tracker): with nothing to send, listen only where it
+    // matters: the manager's beacon (position 0), bench sync slots, every slot of
+    // one frame in 8 (positions, directory, power reports), and the ACK window
+    // after a text. A manager, or a node still joining, always listens.
+    if (g_settings.powerSave && !havePending && !benchSync && slot >= s_listenAllUntil) {
+      net::Role r = net::role();
+      bool keep = r == net::Role::Manager || r == net::Role::Joining || r == net::Role::Listen;
+      int p = net::position(slot);
+      uint16_t n = net::currentN();
+      if (r != net::Role::Static && p == 0) keep = true;
+      if (n && ((slot - (p < 0 ? 0 : p)) / n) % 8 == 0) keep = true;
+      if (voice::floorBusy() || voice::transmitting()) keep = true;
+      if (!keep) {
+        s_radio.standby();
+        s_state = State::Idle;
+        s_counters.slotsAsleep++;
+      }
+    }
   }
 
   if (havePending && now >= txAtNet && s_state == State::Rx) {

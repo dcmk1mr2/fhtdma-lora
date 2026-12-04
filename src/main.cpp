@@ -87,4 +87,13 @@ void loop() {
   display::loop();
   audio::loop();
   voice::loop();
+  // Power save: CPU at 80 MHz (only with voice off: Codec2 needs the speed), and
+  // let the idle task run between passes instead of spinning.
+  static int8_t cpuSave = -1;
+  bool want = g_settings.powerSave && !g_settings.voiceOn;
+  if (want != cpuSave) {
+    cpuSave = want;
+    setCpuFrequencyMhz(want ? 80 : 240);
+  }
+  if (g_settings.powerSave) delay(4);
 }

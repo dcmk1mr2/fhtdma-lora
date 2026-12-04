@@ -65,6 +65,7 @@ struct Counters {
   uint32_t txByType[PKT_TYPE_COUNT];  // packets started, by PktType (index 0 = unknown)
   uint32_t rfIds;        // CW/RTTY station IDs sent
   uint32_t lbtHeld;      // packets held for a later slot: channel busy (listen before talk)
+  uint32_t slots, slotsAsleep;  // hopping slots, and of those with the radio in standby (power save)
 };
 
 // Idle-time survey of each hop channel (slots where our net was quiet).

@@ -44,6 +44,7 @@ static void defaults() {
   g_settings.apcMarginDb = 15;
   g_settings.hopAdapt = true;
   g_settings.sf = LORA_SF;
+  g_settings.powerSave = false;
   g_settings.hopBusyPct = 20;
   g_settings.posFixed = false;
   g_settings.posLatE7 = g_settings.posLonE7 = g_settings.posAltCm = 0;
@@ -133,6 +134,7 @@ void settingsLoad() {
   if (g_settings.apcMarginDb < 5 || g_settings.apcMarginDb > 40) g_settings.apcMarginDb = 15;
   g_settings.hopAdapt = prefs.getBool("hopad", g_settings.hopAdapt);
   g_settings.sf = prefs.getUChar("sf", g_settings.sf);
+  g_settings.powerSave = prefs.getBool("psave", g_settings.powerSave);
 #ifdef RADIO_SX1262
   if (g_settings.sf < 5 || g_settings.sf > 7) g_settings.sf = LORA_SF;
 #else
@@ -202,6 +204,7 @@ void settingsSave() {
   prefs.putUChar("apcm", g_settings.apcMarginDb);
   prefs.putBool("hopad", g_settings.hopAdapt);
   prefs.putUChar("sf", g_settings.sf);
+  prefs.putBool("psave", g_settings.powerSave);
   prefs.putUChar("hopbusy", g_settings.hopBusyPct);
   prefs.putBool("pfix", g_settings.posFixed);
   prefs.putULong("plat", (uint32_t)g_settings.posLatE7);

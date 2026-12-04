@@ -54,6 +54,7 @@ struct Settings {
   bool survey;              // sample idle channels for the scan report
   bool apc;                 // adaptive TX power (never above powerDbm)
   uint8_t apcMarginDb;      // adaptive power: dB above sensitivity at the farthest node
+  bool powerSave;         // balloon / tracker: radio listens only when needed, CPU 80 MHz, display off
   uint8_t sf;               // spreading factor, 7 (default) or 6 / 5 (SX1262 only, every node the same)
   bool hopAdapt;            // manager skips busy channels in the hop set
   uint8_t hopBusyPct;       // a channel busy this % of quiet slots gets skipped
