@@ -145,7 +145,7 @@ static void startTx(TxItem& it) {
     digitalWrite(PIN_LED, LED_ON);
     uint8_t ty = it.len ? (it.buf[0] & 0x3F) : 0;
     s_counters.txByType[pktTypeIndex(ty)]++;
-    if (ty == PKT_TEXT && it.len >= PKT_HEADER_LEN) msg::onTxStart(ty, (uint16_t)(it.buf[4] | (it.buf[5] << 8)));
+    if (ty == PKT_TEXT && it.len >= PKT_HEADER_LEN) msg::onTxStart(ty, (uint16_t)(it.buf[4] | (it.buf[5] << 8)), it.buf[3]);
     if (g_settings.stationId == StationId::Lora && (ty == PKT_ALIVE || ty == PKT_TEST || ty == PKT_POS)) {
       s_lastIdMs = millis();
       s_txSinceId = false;
@@ -380,6 +380,15 @@ static void runSlotted() {
           pending.buf[2] = net::myAddr();  // source = the address we hold now
           pendingOwn = true;
         }
+      } else if (use == net::SlotUse::Borrowed) {
+        // Granted free position: only for the next queued text fragment.
+        TxItem head;
+        if (xQueuePeek(s_txQueue, &head, 0) == pdTRUE && head.len >= PKT_HEADER_LEN &&
+            (head.buf[0] & 0x3F) == PKT_TEXT && xQueueReceive(s_txQueue, &pending, 0) == pdTRUE) {
+          pending.buf[2] = net::myAddr();
+          havePending = true;
+          pendingFromQueue = true;
+        }
       } else if (use == net::SlotUse::Beacon || use == net::SlotUse::Scheduled) {
         pendingBeacon = use == net::SlotUse::Beacon;
         pending.len = (uint8_t)len;
@@ -584,6 +593,7 @@ bool hopping() { return s_hopping; }
 int64_t currentSlot() { return s_curSlot; }
 uint8_t currentChannel() { return s_curChannel; }
 int32_t txLatencyUs() { return s_txLatencyUs; }
+int txQueueSpace() { return s_txQueue ? (int)uxQueueSpacesAvailable(s_txQueue) : 0; }
 int64_t lastOwnTxSlot() { return s_lastOwnTxSlot; }
 const Counters& counters() { return s_counters; }
 

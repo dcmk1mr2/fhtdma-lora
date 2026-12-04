@@ -55,6 +55,7 @@ int64_t currentSlot();
 uint8_t currentChannel();
 int32_t txLatencyUs();      // measured time from stamp to TX start, beyond airtime
 int64_t lastOwnTxSlot();    // last slot this node transmitted in one of its own slots
+int txQueueSpace();         // free entries in the TX queue
 
 struct Counters {
   uint32_t txOk, txFail, rxOk, rxCrc, queueFull, txLate, txOverrun;

@@ -47,5 +47,6 @@ static uint32_t apiId() { return net::permId(); }
 static void apiRename(const char* n) { strlcpy(g_settings.name, n, sizeof(g_settings.name)); net::restart(); }
 
 static size_t apiOwnBeacon(int64_t s, uint8_t* buf) { return net::managerOwnSlotBeacon(s, buf, PKT_MAX_LEN); }
+static void apiMore(uint8_t a, int left) { net::noteMoreToSend(a, left); }
 
-NodeApi CAT(api_, NODE) = {apiInit, net::loop, apiPlan, apiRx, apiRole, apiAddr, apiPos, apiN, apiId, apiRename, apiOwnBeacon};
+NodeApi CAT(api_, NODE) = {apiInit, net::loop, apiPlan, apiRx, apiRole, apiAddr, apiPos, apiN, apiId, apiRename, apiOwnBeacon, apiMore};

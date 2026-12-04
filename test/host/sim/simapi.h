@@ -15,4 +15,5 @@ struct NodeApi {
   uint32_t (*id)();
   void (*rename)(const char* n);
   size_t (*ownBeacon)(int64_t s, uint8_t* buf);
+  void (*more)(uint8_t addr, int left);
 };

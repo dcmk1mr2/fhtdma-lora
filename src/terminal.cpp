@@ -16,7 +16,7 @@ namespace terminal {
 
 enum class Mode { Command, Text };
 static Mode s_mode = Mode::Command;
-static char s_line[128];
+static char s_line[256];
 static size_t s_len = 0;
 static bool s_lastWasCR = false;
 
@@ -28,7 +28,7 @@ static void showPrompt() {
 }
 
 void printAsync(const char* fmt, ...) {
-  char buf[200];
+  char buf[320];
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(buf, sizeof(buf), fmt, ap);
@@ -538,7 +538,7 @@ static void runCommand(char* line) {
     s_mode = Mode::Text;
     Serial.printf("Text mode. Messages go to all nodes in net %s (max %d chars); start with @CALL to address one node.\r\n"
                   "Each text is acknowledged; you see who heard it. Type exit to leave.\r\n",
-                  g_settings.call, PKT_TEXT_MAX);
+                  g_settings.call, MSG_TEXT_MAX);
   } else if (!strcasecmp(cmd, "test")) {
     if (a1 && !strcasecmp(a1, "on")) {
       app::setTestMode(true);
@@ -601,10 +601,10 @@ static void handleLine() {
         // Don't queue: a backlog would all go out at once when the node joins.
         Serial.printf("(not sent: %s - type exit, then status)\r\n", why);
       } else {
-        if (s_len > PKT_TEXT_MAX) Serial.printf("(cut to %d chars)\r\n", PKT_TEXT_MAX);
+        if (s_len > MSG_TEXT_MAX) Serial.printf("(cut to %d chars)\r\n", MSG_TEXT_MAX);
       }
       if (!*why) {
-        s_line[PKT_TEXT_MAX < s_len ? PKT_TEXT_MAX : s_len] = 0;
+        s_line[MSG_TEXT_MAX < s_len ? MSG_TEXT_MAX : s_len] = 0;
         const char* err;
         if (app::sendText(s_line, err)) Serial.printf("[me] %s\r\n", s_line);
         else Serial.printf("(not sent: %s)\r\n", err);

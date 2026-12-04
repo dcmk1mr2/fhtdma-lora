@@ -41,6 +41,9 @@ static const int64_t T = SLOT_US;
 static int fails = 0;
 static uint32_t collisions = 0;
 static int lossPct = 0;  // random packet loss per receiver
+// Long-text model (app.cpp/msg.cpp): fragments left to send per node.
+static int fragsLeft[NN], fragsTotal[NN];
+static uint32_t borrowedTx[NN], borrowedWrong = 0;
 
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 enum { OFF, STATIC, LISTEN, JOINING, MEMBER, MANAGER };
@@ -60,7 +63,16 @@ static void runUntil(double sec) {
     for (int i = 0; i < NN; i++) {
       if (!alive[i]) continue;
       int use = apis[i]->plan(s, buf[i], len[i]);
-      if (use == 1) {  // own slot: manager's beacon copy (app.cpp), else a keepalive-sized packet
+      if (use == 4 && !fragsLeft[i]) { borrowedWrong++; use = 0; }  // granted but nothing to send
+      if ((use == 1 || use == 4) && fragsLeft[i]) {  // next text fragment (own or granted slot)
+        int idx = fragsTotal[i] - fragsLeft[i]--;
+        PktHeader h = {PKT_TEXT, 0x5A, apis[i]->addr(), (uint8_t)((idx << 4) | fragsTotal[i]), 77};
+        uint8_t txt[PKT_TEXT_MAX];
+        memset(txt, 'a' + idx, sizeof(txt));
+        len[i] = pktEncode(h, txt, sizeof(txt), buf[i], PKT_MAX_LEN);
+        if (use == 4) borrowedTx[i]++;
+        use = 1;
+      } else if (use == 1) {  // own slot: manager's beacon copy (app.cpp), else a keepalive-sized packet
         len[i] = apis[i]->ownBeacon(s, buf[i]);
         if (!len[i]) {
           PktHeader h = {PKT_ALIVE, 0x5A, apis[i]->addr(), 0, 0};
@@ -82,7 +94,11 @@ static void runUntil(double sec) {
       if (count == 1 && lossPct && rand() % 100 < lossPct) continue;
       if (count == 1) {
         PktHeader h; const uint8_t* p; size_t pl;
-        if (pktDecode(buf[heard], len[heard], h, p, pl)) apis[r]->rx(h.type, h.src, p, pl, s);
+        if (pktDecode(buf[heard], len[heard], h, p, pl)) {
+          apis[r]->rx(h.type, h.src, p, pl, s);
+          uint8_t cnt = h.flags & 0x0F, idx = h.flags >> 4;  // app.cpp: grant request
+          if (h.type == PKT_TEXT && cnt > 1) apis[r]->more(h.src, cnt - 1 - idx);
+        }
       }
     }
     for (int i = 0; i < NN; i++) if (alive[i]) apis[i]->loop();
@@ -258,6 +274,51 @@ int main() {
     runUntil(now() + 60);
     checkNet("after return", nodes, -1);
   }
+
+  printf("== 11. Long texts: the manager grants free positions to the sender\n");
+  {
+    std::vector<int> nodes = {0, 1, 2, 3, 4};
+    freshNet(nodes, 16, 500);
+    alive[0] = true; runUntil(now() + 30);
+    for (int i : nodes) alive[i] = true;
+    runUntil(now() + 60);
+    int mgr = checkNet("5 nodes N=16", nodes, -1);
+    std::vector<int> mem;
+    for (int i : nodes) if (i != mgr) mem.push_back(i);
+    int snd = mem[0];
+    uint32_t col0 = collisions;
+    double frame = apis[mgr]->n() * 0.12;
+    // A member's 5-fragment text: fragment 1 in its own slot, the rest in granted slots
+    // (a frame later when the manager skips that beacon, 1 frame in 8).
+    fragsTotal[snd] = fragsLeft[snd] = 5;
+    double t0 = now();
+    while (fragsLeft[snd] && now() < t0 + 10 * frame) runUntil(now() + 0.12);
+    double took = (now() - t0) / frame;
+    printf("  member: 5 fragments in %.1f frames, %u in granted slots\n", took, borrowedTx[snd]);
+    CHECK(!fragsLeft[snd] && took <= 3.6, "member long text took %.1f frames", took);
+    CHECK(borrowedTx[snd] >= 2, "member used only %u granted slots", borrowedTx[snd]);
+    // The manager's own long text: it grants itself (msg.cpp asks via noteMoreToSend).
+    fragsTotal[mgr] = fragsLeft[mgr] = 5;
+    apis[mgr]->more(apis[mgr]->addr(), 4);
+    t0 = now();
+    while (fragsLeft[mgr] && now() < t0 + 10 * frame) runUntil(now() + 0.12);
+    took = (now() - t0) / frame;
+    printf("  manager: 5 fragments in %.1f frames, %u in granted slots\n", took, borrowedTx[mgr]);
+    CHECK(!fragsLeft[mgr] && took <= 3.6, "manager long text took %.1f frames", took);
+    // Two members at once share the grants round robin.
+    int a = mem[1], b = mem[2];
+    fragsTotal[a] = fragsLeft[a] = 5;
+    fragsTotal[b] = fragsLeft[b] = 5;
+    t0 = now();
+    while ((fragsLeft[a] || fragsLeft[b]) && now() < t0 + 12 * frame) runUntil(now() + 0.12);
+    took = (now() - t0) / frame;
+    printf("  two members: 10 fragments in %.1f frames\n", took);
+    CHECK(!fragsLeft[a] && !fragsLeft[b], "two long texts not finished");
+    CHECK(collisions == col0, "%u collisions during long texts", collisions - col0);
+    runUntil(now() + 30);
+    checkNet("after long texts", nodes, mgr);
+  }
+  printf("granted slots with nothing to send: %u\n", borrowedWrong);
 
   printf("collisions (two senders in one slot): %u\n", collisions);
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");

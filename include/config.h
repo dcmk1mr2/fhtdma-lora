@@ -204,10 +204,11 @@
 
 // ---- Packet sizes ----
 #define PKT_HEADER_LEN 6
-#define PKT_TEXT_MAX   42           // text messages stay 42 characters (48-byte packets)
+#define PKT_TEXT_MAX   42           // text per packet stays 42 characters (48-byte packets)
+#define MSG_TEXT_MAX   200          // long texts go as up to 5 fragments (msg.h)
 // Largest payload (voice). A 70-byte packet is 126 ms on air at SF7/125 kHz: it fits a
 // 140 ms slot with G = 5 ms, and 3 hits on one channel in 20 s stay under 400 ms.
 #define PKT_PAYLOAD_MAX 64
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
 
-#define FW_VERSION     "0.15.0"
+#define FW_VERSION     "0.16.0"

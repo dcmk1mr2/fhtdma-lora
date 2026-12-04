@@ -22,6 +22,8 @@ namespace app { uint16_t nextSeq() { return g_seq++; } }
 namespace net {
 uint8_t myAddr() { return 3; }
 uint16_t currentN() { return 8; }
+static int g_more = -1;
+void noteMoreToSend(uint8_t, int left) { g_more = left; }
 const char* nodeLabel(uint8_t a) { static char b[4][12]; static int k; char* s = b[k++ & 3]; snprintf(s, 12, "N%u", a); return s; }
 }
 static std::vector<std::vector<uint8_t>> g_sent;
@@ -29,6 +31,7 @@ static bool g_queueFull = false;
 namespace radio {
 bool send(const uint8_t* d, size_t l, int) { if (g_queueFull) return false; g_sent.emplace_back(d, d + l); return true; }
 bool hopping() { return true; }
+int txQueueSpace() { return g_queueFull ? 0 : 8; }
 }
 static std::vector<std::string> g_out;
 namespace terminal {
@@ -41,11 +44,15 @@ static int fails = 0;
 static uint16_t airLast() {
   auto& p = g_sent.back();
   uint16_t seq = p[4] | (p[5] << 8);
-  msg::onTxStart(p[0] & 0x3F, seq);
+  msg::onTxStart(p[0] & 0x3F, seq, p[3]);
   return seq;
 }
 static void run(uint32_t ms) { for (uint32_t t = 0; t < ms; t += 10) { g_ms += 10; msg::loop(); } }
 static void ack(uint8_t from, uint8_t orig, uint16_t seq) { uint8_t p[3] = {orig, (uint8_t)seq, (uint8_t)(seq >> 8)}; msg::onAck(from, p, 3); }
+static char g_rx[256];
+static bool rxText(uint8_t src, uint16_t seq, const char* t, uint8_t flags = 0) {
+  return msg::onText(src, seq, flags, (const uint8_t*)t, strlen(t), g_rx, sizeof g_rx);
+}
 static bool outHas(const char* s) { for (auto& o : g_out) if (o.find(s) != std::string::npos) return true; return false; }
 
 int main() {
@@ -94,11 +101,11 @@ int main() {
 
   printf("5. receiver: dedupe, ack each copy, directed filter\n");
   g_out.clear(); g_sent.clear();
-  CHECK(msg::onText(5, 900, "hi") == true, "new shown");
-  CHECK(msg::onText(5, 900, "hi") == false, "dup hidden");
-  CHECK(msg::onText(6, 900, "hi") == true, "other src shown");
-  CHECK(msg::onText(5, 901, "@kd2abc x") == true, "directed to other shown");
-  CHECK(msg::onText(5, 902, "@w6mrr x") == true, "directed to me shown");
+  CHECK(rxText(5, 900, "hi") == true, "new shown");
+  CHECK(rxText(5, 900, "hi") == false, "dup hidden");
+  CHECK(rxText(6, 900, "hi") == true, "other src shown");
+  CHECK(rxText(5, 901, "@kd2abc x") == true, "directed to other shown");
+  CHECK(rxText(5, 902, "@w6mrr x") == true, "directed to me shown");
   uint8_t buf[64];
   size_t n = msg::takeAck(buf, sizeof buf);
   CHECK(n == 9, "3 entries (dup merged, other-directed not acked), got %zu", n);
@@ -106,11 +113,11 @@ int main() {
   CHECK(buf[3] == 6, "entry 1");
   CHECK(buf[6] == 5 && (buf[7] | buf[8] << 8) == 902, "entry 2");
   CHECK(msg::takeAck(buf, sizeof buf) == 0, "drained");
-  CHECK(msg::onText(5, 900, "hi") == false, "retry still hidden");
+  CHECK(rxText(5, 900, "hi") == false, "retry still hidden");
   CHECK(msg::takeAck(buf, sizeof buf) == 3, "but acked again");
 
   printf("6. ACK overflow keeps newest 13, takeAck honours max\n");
-  for (int i = 0; i < 20; i++) msg::onText(8, 2000 + i, "x");
+  for (int i = 0; i < 20; i++) rxText(8, 2000 + i, "x");
   n = msg::takeAck(buf, 30);
   CHECK(n == 30, "10 entries fit in 30 bytes, got %zu", n);
   CHECK((buf[1] | buf[2] << 8) == 2007, "oldest kept = 2007");
@@ -131,6 +138,49 @@ int main() {
   run(wait + 200); CHECK(msg::pendingCount() == 1, "waiting to requeue");
   g_queueFull = false; run(20);
   CHECK(g_sent.size() == 6, "requeued once queue frees, sent %zu", g_sent.size());
+
+  printf("8. long text: fragments, grant request, ACK once, timer at last fragment\n");
+  g_out.clear(); g_sent.clear(); g_queueFull = false;
+  char longT[201];
+  for (int i = 0; i < 200; i++) longT[i] = 'A' + i % 26;
+  longT[200] = 0;
+  CHECK(msg::send(longT, why), "long send");
+  CHECK(g_sent.size() == 5, "5 fragments, got %zu", g_sent.size());
+  CHECK(net::g_more == 4, "asked for grant (4 more), got %d", net::g_more);
+  CHECK(g_sent[0][3] == 0x05 && g_sent[4][3] == 0x45, "flags %02X %02X", g_sent[0][3], g_sent[4][3]);
+  CHECK(g_sent[4].size() == 6 + 200 - 4 * 42, "last fragment length %zu", g_sent[4].size());
+  uint16_t s8 = g_sent[0][4] | g_sent[0][5] << 8;
+  for (auto& p : g_sent) CHECK((p[4] | p[5] << 8) == s8, "same seq on every fragment");
+  // Fragments 0-3 on air, not the last: no retry however long it waits.
+  for (int i = 0; i < 4; i++) msg::onTxStart(PKT_TEXT, s8, g_sent[i][3]);
+  run(wait * 3);
+  CHECK(g_sent.size() == 5, "no retry before the last fragment, sent %zu", g_sent.size());
+  msg::onTxStart(PKT_TEXT, s8, g_sent[4][3]);
+  run(wait + 50);
+  CHECK(g_sent.size() == 10, "all 5 resent after no ACK, sent %zu", g_sent.size());
+  msg::onTxStart(PKT_TEXT, s8, g_sent[9][3]);
+  ack(5, 3, s8); run(wait + 50);
+  CHECK(outHas("[heard by 1: N5 after 2 tries]"), "long text result");
+  g_queueFull = true;
+  CHECK(!msg::send(longT, why), "no room for 5 fragments: refused whole");
+  g_queueFull = false;
+
+  printf("9. receiver: reassembly out of order, missing fragment, resend\n");
+  msg::takeAck(buf, sizeof buf);
+  const char* f[3] = {"@W6MRR first part of a long message ok....", "second part of the long message, 42 chars.", "end"};
+  CHECK(!rxText(9, 500, f[2], 0x23), "frag 2 alone: not complete");
+  CHECK(!rxText(9, 500, f[0], 0x03), "frag 0: not complete");
+  CHECK(msg::takeAck(buf, sizeof buf) == 0, "no ACK before complete");
+  CHECK(rxText(9, 500, f[1], 0x13), "complete");
+  CHECK(strlen(g_rx) == 42 + 42 + 3 && !strncmp(g_rx, f[0], 42) && !strcmp(g_rx + 84, "end"), "reassembled: %s", g_rx);
+  CHECK(msg::takeAck(buf, sizeof buf) == 3, "one ACK for the whole text");
+  CHECK(!rxText(9, 500, f[0], 0x03) && !rxText(9, 500, f[1], 0x13), "resend not shown");
+  CHECK(msg::takeAck(buf, sizeof buf) == 0, "no ACK for resent middle fragments");
+  CHECK(!rxText(9, 500, f[2], 0x23), "resend last not shown");
+  CHECK(msg::takeAck(buf, sizeof buf) == 3, "ACK again at the resent last fragment");
+  CHECK(!rxText(9, 501, "@K6ATV a", 0x02) && rxText(9, 501, "bc", 0x12), "directed to other: shown");
+  CHECK(msg::takeAck(buf, sizeof buf) == 0, "directed to other: no ACK");
+  CHECK(!rxText(9, 502, "x", 0x99), "bad flags ignored");
 
   printf(fails ? "%d FAILED\n" : "all msg tests passed\n", fails);
   return fails ? 1 : 0;

@@ -13,6 +13,13 @@
 // Receiving: a repeated text (same source and sequence number) is shown once
 // but acknowledged every time, since our first ACK may have been lost.
 //
+// Long texts (up to MSG_TEXT_MAX = 200 characters) go as up to 5 TEXT
+// fragments of 42 characters with the same sequence number; header flags =
+// fragment index << 4 | fragment count (0 = a single-packet text). The first
+// goes in our own slot; the manager then grants us the free positions of the
+// next frames (beacon byte 40), so the rest follow quickly. The receiver puts
+// them back together and acknowledges the whole text once.
+//
 // ACK payload: 1-13 entries of 3 bytes: original source address (uint8),
 // original sequence number (uint16 LE). Several texts are acknowledged in one
 // packet. Nodes older than 0.15 ignore ACKs.
@@ -20,21 +27,23 @@ namespace msg {
 
 static const int ACK_MAX_ENTRIES = 13;
 static const int MAX_PENDING = 4;  // texts waiting for acknowledgement
+static const int MAX_FRAGS = 5;    // MSG_TEXT_MAX / PKT_TEXT_MAX, rounded up
 
-// Main task. Queues the text (cut to PKT_TEXT_MAX) and tracks it.
+// Main task. Queues the text (cut to MSG_TEXT_MAX) and tracks it.
 // Returns false if the radio queue is full or MAX_PENDING texts are waiting.
 bool send(const char* text, const char*& why);
 
 // Main task (radio::loop delivers packets there).
-// A received TEXT: returns true when it is new and should be shown.
-bool onText(uint8_t src, uint16_t seq, const char* text);
+// A received TEXT packet (flags from its header). Returns true when a complete
+// text is ready in out and is new, so it should be shown.
+bool onText(uint8_t src, uint16_t seq, uint8_t flags, const uint8_t* p, size_t plen, char* out, size_t outMax);
 void onAck(uint8_t src, const uint8_t* p, size_t plen);
 
 // Radio task, from the slot filler: an ACK payload when one is waiting.
 size_t takeAck(uint8_t* buf, size_t max);
 
 // Radio task: a packet of this type and sequence number just went on the air.
-void onTxStart(uint8_t type, uint16_t seq);
+void onTxStart(uint8_t type, uint16_t seq, uint8_t flags);
 
 void loop();  // main loop: retries, results, unslotted ACKs
 

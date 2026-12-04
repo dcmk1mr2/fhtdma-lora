@@ -41,7 +41,10 @@ enum : int {
   B_ACKID = 23,   // 4  join ack: permanent ID
   B_ACKADDR = 27, // 1  join ack: short address (ADDR_NONE = no ack, 0 = name taken)
   B_ENTRIES = 28, // 4 x 3: short address, first position, count
-  B_LEN = 40,
+  B_LEN = 40,     // shortest beacon accepted (0.15 and older send 40 bytes)
+  B_GRANT = 40,   // 1  0.16+: address that may use this frame's free positions (ADDR_NONE = none)
+  B_RSVD = 41,    // 1  reserved, 0
+  B_LEN2 = 42,
 };
 
 // ---------------------------------------------------------------------------
@@ -63,6 +66,8 @@ struct Schedule {
   int64_t schedSlot;   // one-shot packet (JOIN or DIRECTORY) for this slot
   uint8_t sched[PKT_MAX_LEN];
   uint8_t schedLen;
+  int64_t grantFrame;  // frame (absolute slot of position 0) whose beacon carried a grant
+  uint8_t grantAddr;   // who may use that frame's free positions
 };
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -119,6 +124,13 @@ struct Ack {
 };
 static Ack s_acks[8];
 static int s_ackCount = 0;
+// Extra-slot requests: nodes sending a long text (more fragments queued).
+struct SlotReq {
+  uint8_t addr;
+  uint32_t untilFrame;
+};
+static SlotReq s_reqs[4];
+static int s_reqNext = 0;
 static int s_dirCursor = 0;
 
 // ---------------------------------------------------------------------------
@@ -217,8 +229,11 @@ static void resetSchedule() {
   s_sch.beaconLen = 0;
   s_sch.schedLen = 0;
   s_sch.skipBeacon = false;
+  s_sch.grantFrame = -1;
+  s_sch.grantAddr = ADDR_NONE;
   memset(s_sch.owner, OWNER_FREE, sizeof(s_sch.owner));
   portEXIT_CRITICAL(&s_mux);
+  for (auto& r : s_reqs) r = {ADDR_NONE, 0};
   s_haveMap = false;
   s_pendChunks = 0;
 }
@@ -419,9 +434,20 @@ static void managerPickDeputies() {
 }
 
 static void managerBuildBeacon() {
-  uint8_t pl[B_LEN];
+  uint8_t pl[B_LEN2];
   memset(pl, 0, sizeof(pl));
   put32(pl + B_MGRID, s_permId);
+  // Free positions of the frame this beacon opens go to one node with a long
+  // text waiting (round robin when several ask).
+  pl[B_GRANT] = ADDR_NONE;
+  for (int k = 0; k < 4; k++) {
+    SlotReq& r = s_reqs[(s_reqNext + k) % 4];
+    if (r.addr != ADDR_NONE && r.untilFrame && (int32_t)(r.untilFrame - s_frameCount) >= 0) {
+      pl[B_GRANT] = r.addr;
+      s_reqNext = (s_reqNext + k + 1) % 4;
+      break;
+    }
+  }
 
   // Collect allocations (address, position, count=1) for the map chunks.
   uint8_t entries[256][3];
@@ -472,7 +498,7 @@ static void managerBuildBeacon() {
   s_chunkIdx = (uint8_t)((s_chunkIdx + 1) % chunks);
 
   uint8_t pkt[PKT_MAX_LEN];
-  size_t len = buildPkt(PKT_NET, s_sch.myAddr, pl, B_LEN, pkt);
+  size_t len = buildPkt(PKT_NET, s_sch.myAddr, pl, B_LEN2, pkt);
   portENTER_CRITICAL(&s_mux);
   memcpy(s_sch.beacon, pkt, len);
   s_sch.beaconLen = (uint8_t)len;
@@ -669,6 +695,15 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
   s_mgrAddr = src;
   memcpy(s_deputies, p + B_DEP, 3);
   if (p[B_FLAGS] & FLAG_ID_PAUSE) s_idPauseUntilMs = (millis() + ID_PAUSE_MS) | 1;
+  // Grant of this frame's free positions (only when we know which frame it is).
+  if (plen >= B_LEN2 && slot >= 0 && p[B_GRANT] != ADDR_NONE) {
+    portENTER_CRITICAL(&s_mux);
+    if (positionLocked(slot) == 0) {
+      s_sch.grantFrame = slot;
+      s_sch.grantAddr = p[B_GRANT];
+    }
+    portEXIT_CRITICAL(&s_mux);
+  }
   s_beaconThisFrame = true;
   s_missedBeacons = 0;
 
@@ -751,6 +786,9 @@ void begin() {
   s_mgrId = 0;
   s_sch.myAddr = ADDR_NONE;
   s_sch.schedSlot = -1;
+  s_sch.grantFrame = -1;
+  s_sch.grantAddr = ADDR_NONE;
+  for (auto& r : s_reqs) r = {ADDR_NONE, 0};
 }
 
 void nameChanged() {
@@ -866,6 +904,25 @@ void onPacket(uint8_t type, uint8_t src, const uint8_t* p, size_t plen, int64_t 
   }
 }
 
+void noteMoreToSend(uint8_t addr, int fragmentsLeft) {
+  if (s_role != Role::Manager || addr == ADDR_NONE) return;
+  if (fragmentsLeft <= 0) {  // last fragment heard: free positions go back to JOIN/DIRECTORY
+    for (auto& r : s_reqs)
+      if (r.addr == addr) r = {ADDR_NONE, 0};
+    return;
+  }
+  // Grant for the next frames; every fragment heard with more to come renews it.
+  uint32_t until = s_frameCount + 1 + (uint32_t)(addr == s_sch.myAddr ? fragmentsLeft : 1);
+  int slot = -1;
+  for (int k = 0; k < 4; k++)
+    if (s_reqs[k].addr == addr) slot = k;
+  for (int k = 0; k < 4 && slot < 0; k++)
+    if (s_reqs[k].addr == ADDR_NONE || !s_reqs[k].untilFrame || (int32_t)(s_reqs[k].untilFrame - s_frameCount) < 0) slot = k;
+  if (slot < 0) return;  // four long texts at once: this one waits for its own slots
+  s_reqs[slot].addr = addr;
+  s_reqs[slot].untilFrame = until;
+}
+
 SlotUse planSlot(int64_t s, uint8_t* buf, size_t max, size_t& len) {
   SlotUse use = SlotUse::None;
   len = 0;
@@ -880,9 +937,19 @@ SlotUse planSlot(int64_t s, uint8_t* buf, size_t max, size_t& len) {
           memcpy(buf, s_sch.beacon, s_sch.beaconLen);
           len = s_sch.beaconLen;
           use = SlotUse::Beacon;
+          // The grant in the beacon actually sent is the one that counts.
+          if (len >= (size_t)(PKT_HEADER_LEN + B_LEN2) && buf[PKT_HEADER_LEN + B_GRANT] != ADDR_NONE) {
+            s_sch.grantFrame = s;
+            s_sch.grantAddr = buf[PKT_HEADER_LEN + B_GRANT];
+          }
         }
       } else if (pos > 0 && s_sch.myAddr != ADDR_NONE && s_sch.owner[pos] == s_sch.myAddr) {
         use = SlotUse::Own;
+      } else if (pos > 0 && s_sch.owner[pos] == OWNER_FREE && s_sch.grantFrame == s - pos) {
+        // A free position in a granted frame: ours if we hold the grant;
+        // nobody else uses it (JOIN and DIRECTORY wait for another frame).
+        if (s_sch.myAddr != ADDR_NONE && s_sch.grantAddr == s_sch.myAddr) use = SlotUse::Borrowed;
+        if (s_sch.schedLen && s_sch.schedSlot == s) s_sch.schedLen = 0;
       }
     }
   }

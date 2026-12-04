@@ -30,7 +30,9 @@ void loop();
 void onPacket(uint8_t type, uint8_t src, const uint8_t* p, size_t plen, int64_t slot, float rssi);
 
 // --- Radio task interface (thread safe) ---
-enum class SlotUse { None, Own, Beacon, Scheduled };
+// Borrowed: a free position the manager granted us this frame (long text
+// fragments only).
+enum class SlotUse { None, Own, Beacon, Scheduled, Borrowed };
 // Decide what this node does in absolute slot s. For Beacon and Scheduled,
 // the packet to send is copied into buf/len.
 SlotUse planSlot(int64_t s, uint8_t* buf, size_t max, size_t& len);
@@ -40,6 +42,11 @@ size_t managerOwnSlotBeacon(int64_t s, uint8_t* buf, size_t max);
 // A manager beacon packet whose flags say "CW/RTTY station ID next": members then
 // allow the manager a few seconds off the air before a deputy takes over.
 bool beaconAnnouncesId(const uint8_t* pkt, size_t len);
+
+// Main loop: addr has more text fragments queued (heard in a TEXT header, or
+// our own long text). The manager grants it the free positions of coming frames;
+// fragmentsLeft = 0 (its last fragment heard) ends the grant.
+void noteMoreToSend(uint8_t addr, int fragmentsLeft);
 
 // --- Status ---
 Role role();

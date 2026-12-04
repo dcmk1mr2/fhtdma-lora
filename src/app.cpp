@@ -91,13 +91,12 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
   switch (h.type) {
     case PKT_TEXT: {
       track(h.src, h.seq, info.rssi, info.snr);
-      char text[PKT_TEXT_MAX + 1];
-      size_t k = plen > PKT_TEXT_MAX ? PKT_TEXT_MAX : plen;
-      memcpy(text, p, k);
-      text[k] = 0;
-      for (size_t i = 0; i < k; i++)
-        if (text[i] < 32 || text[i] > 126) text[i] = '?';
-      if (msg::onText(h.src, h.seq, text)) terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
+      // Long text with more fragments coming: the manager grants the sender extra slots.
+      uint8_t cnt = h.flags & 0x0F, idx = h.flags >> 4;
+      if (cnt > 1) net::noteMoreToSend(h.src, cnt - 1 - idx);
+      char text[MSG_TEXT_MAX + 1];
+      if (msg::onText(h.src, h.seq, h.flags, p, plen, text, sizeof(text)))
+        terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
       break;
     }
     case PKT_TEST: {

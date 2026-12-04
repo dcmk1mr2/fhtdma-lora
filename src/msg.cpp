@@ -9,6 +9,8 @@
 
 namespace msg {
 
+static_assert(MAX_FRAGS * PKT_TEXT_MAX >= MSG_TEXT_MAX && MAX_FRAGS <= 8, "fragment count");
+
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 // ---- Sender side ----------------------------------------------------------
@@ -23,27 +25,42 @@ struct Pending {
   uint8_t heard[32];   // bitmap of addresses that acknowledged
   uint8_t heardCount;
   char to[9];          // directed: the call sign after '@'
-  char text[PKT_TEXT_MAX + 1];
+  uint8_t frags;       // fragments (1 = a plain single-packet text)
+  char text[MSG_TEXT_MAX + 1];
 };
 static Pending s_pend[MAX_PENDING];
 
+static uint8_t fragCount(size_t len) { return len <= PKT_TEXT_MAX ? 1 : (uint8_t)((len + PKT_TEXT_MAX - 1) / PKT_TEXT_MAX); }
+
+// Queues every fragment of the text (all or none).
 static bool queueText(Pending& m) {
-  uint8_t buf[PKT_MAX_LEN];
-  PktHeader h = {PKT_TEXT, netTag(), net::myAddr(), 0, m.seq};
-  size_t len = pktEncode(h, (const uint8_t*)m.text, strlen(m.text), buf, sizeof(buf));
-  if (!len) return false;
+  size_t total = strlen(m.text);
+  if (radio::txQueueSpace() < m.frags) return false;
   portENTER_CRITICAL(&s_mux);
   uint32_t prevSent = m.sentMs;
-  m.sentMs = 0;  // set again by onTxStart when this copy goes on the air
+  m.sentMs = 0;  // set again by onTxStart when the last fragment goes on the air
   portEXIT_CRITICAL(&s_mux);
-  if (!radio::send(buf, len)) {
-    portENTER_CRITICAL(&s_mux);
-    m.sentMs = prevSent;  // radio queue full: the caller tries again later
-    portEXIT_CRITICAL(&s_mux);
-    return false;
+  for (uint8_t i = 0; i < m.frags; i++) {
+    size_t off = (size_t)i * PKT_TEXT_MAX;
+    size_t n = total - off < PKT_TEXT_MAX ? total - off : PKT_TEXT_MAX;
+    uint8_t flags = m.frags > 1 ? (uint8_t)((i << 4) | m.frags) : 0;
+    uint8_t buf[PKT_MAX_LEN];
+    PktHeader h = {PKT_TEXT, netTag(), net::myAddr(), flags, m.seq};
+    size_t len = pktEncode(h, (const uint8_t*)m.text + off, n, buf, sizeof(buf));
+    if (!len || !radio::send(buf, len)) {
+      if (i == 0) {
+        portENTER_CRITICAL(&s_mux);
+        m.sentMs = prevSent;  // radio queue full: the caller tries again later
+        portEXIT_CRITICAL(&s_mux);
+        return false;
+      }
+      break;  // partly queued (should not happen after the space check): the retry covers it
+    }
   }
   m.queuedMs = millis();
   m.tries++;
+  // Long text: ask the manager for the free positions of the coming frames.
+  if (m.frags > 1) net::noteMoreToSend(net::myAddr(), m.frags - 1);
   return true;
 }
 
@@ -75,6 +92,7 @@ bool send(const char* text, const char*& why) {
   Pending& m = s_pend[slot];
   memset(&m, 0, sizeof(m));
   strlcpy(m.text, text, sizeof(m.text));
+  m.frags = fragCount(strlen(m.text));
   m.directed = parseTo(m.text, m.to, sizeof(m.to));
   m.seq = app::nextSeq();
   if (!queueText(m)) {
@@ -85,8 +103,10 @@ bool send(const char* text, const char*& why) {
   return true;
 }
 
-void onTxStart(uint8_t type, uint16_t seq) {
+void onTxStart(uint8_t type, uint16_t seq, uint8_t flags) {
   if (type != PKT_TEXT) return;
+  uint8_t cnt = flags & 0x0F, idx = flags >> 4;
+  if (cnt > 1 && idx != cnt - 1) return;  // the wait starts with the last fragment
   uint32_t now = millis();
   portENTER_CRITICAL(&s_mux);
   for (int i = 0; i < MAX_PENDING; i++)
@@ -97,7 +117,7 @@ void onTxStart(uint8_t type, uint16_t seq) {
 // How long to wait for ACKs after the text went on the air: every node gets
 // its own slot within one frame; allow two frames plus some slack.
 static uint32_t ackWaitMs() {
-  if (!radio::hopping()) return 2000;
+  if (!radio::hopping()) return 2500;
   return (2u * net::currentN() + 4u) * (SLOT_US / 1000);
 }
 
@@ -154,6 +174,7 @@ struct Seen {
   uint8_t src;
   uint16_t seq;
   uint32_t ms;
+  bool acked;  // we acknowledge it (broadcast, or directed to us)
 };
 static const int SEEN_MAX = 32;
 static const uint32_t SEEN_KEEP_MS = 120000;
@@ -189,20 +210,97 @@ static void queueAck(uint8_t src, uint16_t seq) {
 
 static bool callIsMe(const char* to) { return strcasecmp(to, g_settings.name) == 0; }
 
-bool onText(uint8_t src, uint16_t seq, const char* text) {
-  char to[9];
-  bool directed = parseTo(text, to, sizeof(to));
-  if (!directed || callIsMe(to)) queueAck(src, seq);
-  uint32_t now = millis();
+// Long texts being put back together.
+struct Partial {
+  bool used;
+  uint8_t src;
+  uint16_t seq;
+  uint8_t count;
+  uint8_t got;               // bitmap of fragments received
+  uint8_t len[MAX_FRAGS];
+  uint32_t ms;               // last fragment heard
+  char data[MAX_FRAGS * PKT_TEXT_MAX];
+};
+static Partial s_part[4];
+static const uint32_t PART_KEEP_MS = 90000;
+
+static Seen* seenBefore(uint8_t src, uint16_t seq, uint32_t now) {
   for (int i = 0; i < SEEN_MAX; i++) {
     Seen& s = s_seen[i];
     if (s.ms && s.src == src && s.seq == seq && now - s.ms < SEEN_KEEP_MS) {
       s.ms = now ? now : 1;
-      return false;  // a retry of a text already shown
+      return &s;
     }
   }
-  s_seen[s_seenNext] = {src, seq, now ? now : 1};
+  return nullptr;
+}
+
+static void markSeen(uint8_t src, uint16_t seq, uint32_t now, bool acked) {
+  s_seen[s_seenNext] = {src, seq, now ? now : 1, acked};
   s_seenNext = (s_seenNext + 1) % SEEN_MAX;
+}
+
+static void clean(char* t) {
+  for (; *t; t++)
+    if (*t < 32 || *t > 126) *t = '?';
+}
+
+bool onText(uint8_t src, uint16_t seq, uint8_t flags, const uint8_t* p, size_t plen, char* out, size_t outMax) {
+  uint32_t now = millis();
+  if (plen > PKT_TEXT_MAX) plen = PKT_TEXT_MAX;
+  uint8_t cnt = flags & 0x0F, idx = flags >> 4;
+  if (cnt <= 1) {  // single-packet text
+    size_t k = plen < outMax - 1 ? plen : outMax - 1;
+    memcpy(out, p, k);
+    out[k] = 0;
+  } else {
+    if (cnt > MAX_FRAGS || idx >= cnt) return false;
+    if (Seen* s = seenBefore(src, seq, now)) {
+      // A resend of a long text already shown: ACK again at its last fragment.
+      if (idx == cnt - 1 && s->acked) queueAck(src, seq);
+      return false;
+    }
+    Partial* pa = nullptr;
+    for (auto& x : s_part)
+      if (x.used && x.src == src && x.seq == seq && x.count == cnt) pa = &x;
+    if (!pa) {
+      Partial* oldest = &s_part[0];
+      for (auto& x : s_part) {
+        if (!x.used || now - x.ms > PART_KEEP_MS) {
+          oldest = &x;
+          break;
+        }
+        if ((int32_t)(x.ms - oldest->ms) < 0) oldest = &x;
+      }
+      pa = oldest;
+      memset(pa, 0, sizeof(*pa));
+      pa->used = true;
+      pa->src = src;
+      pa->seq = seq;
+      pa->count = cnt;
+    }
+    pa->ms = now ? now : 1;
+    memcpy(pa->data + (size_t)idx * PKT_TEXT_MAX, p, plen);
+    pa->len[idx] = (uint8_t)plen;
+    pa->got |= (uint8_t)(1 << idx);
+    if (pa->got != (uint8_t)((1 << cnt) - 1)) return false;  // still waiting for fragments
+    size_t o = 0;
+    for (int i = 0; i < cnt && o < outMax - 1; i++) {
+      size_t k = pa->len[i];
+      if (o + k > outMax - 1) k = outMax - 1 - o;
+      memcpy(out + o, pa->data + (size_t)i * PKT_TEXT_MAX, k);
+      o += k;
+    }
+    out[o] = 0;
+    pa->used = false;
+  }
+  clean(out);
+  char to[9];
+  bool directed = parseTo(out, to, sizeof(to));
+  bool ack = !directed || callIsMe(to);
+  if (ack) queueAck(src, seq);
+  if (seenBefore(src, seq, now)) return false;  // a resend of a text already shown
+  markSeen(src, seq, now, ack);
   return true;
 }
 

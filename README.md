@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.15.0**.
+bench, from one board acting as time master. Current version: **0.16.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -237,7 +237,7 @@ $POS,call,addr,unix_time,lat,lon,alt_m,speed_kmh,course,climb_ms,sats,hdop,batt_
 
 ## Text messages and acknowledgements
 
-`text` enters text mode; each line you type (up to 42 characters) goes out in your next
+`text` enters text mode; each line you type (up to 200 characters) goes out in your next
 own slot. Every node that hears it answers with an acknowledgement (packet type 10) in its
 own slot, and after about two frames the terminal shows who heard it:
 
@@ -261,8 +261,20 @@ acknowledgement was lost. Up to 13 acknowledgements share one packet, and they g
 position reports and keepalives in the slot. Up to 4 texts can wait for acknowledgement
 at a time; `status` shows how many are waiting.
 
+A line longer than 42 characters goes as up to 5 packets ("fragments") with the same
+sequence number. The first goes in your own slot. In a managed net the manager hears it
+and grants you the free positions of the next frame (byte 40 of its beacon names the one
+node that may use them), so a 200-character text usually arrives within about two frames
+instead of five. While a grant is active, nobody else sends JOIN or directory packets in
+those positions, so there are no collisions; several long texts at once take turns frame by
+frame. In static mode each fragment waits for your own slot (one per frame). The receiver
+puts the fragments back together, shows the whole text once, and acknowledges it once;
+if a fragment is lost the sender resends the whole text.
+
 Nodes on 0.14 and older don't send acknowledgements and show a resent text twice, so for
 acknowledgements every node in the net should run 0.15 or later. Mixed nets still pass text.
+For long texts every node should run 0.16: a 0.15 node shows only the first 42 characters,
+0.14 and older show each fragment as its own line. Short texts are unchanged.
 
 ## LilyGO T-Beam
 
@@ -366,7 +378,7 @@ on, sync word 0x12).
 help                 command list
 status               settings, radio, time, current slot and channel
 gps                  GPS time, fix, satellites, PPS
-text                 enter text mode (type exit or /exit to leave, or press RST); @CALL addresses one node
+text                 enter text mode, up to 200 chars per line (exit or /exit leaves); @CALL addresses one node
 test on|off          ping in every own slot (hop on) or every interval (hop off)
 stats [reset]        per-node packet counts, loss, RSSI, time error
 who                  nodes on the net: call sign, address, slot, role, last heard, distance
@@ -476,15 +488,22 @@ src/voice.*        Codec2 push-to-talk: encode, floor control, jitter buffer, de
 src/net.*          net manager: listen, join, slot map, N growth, call signs, failover
 src/pmu.*          T-Beam power chip (AXP192/AXP2101): powers the radio and GPS
 src/pos.*          position reports: when to send, encode/decode, pos command, distances
-src/msg.*          text acknowledgements, retries, duplicate filter, @CALL addressing
+src/msg.*          text acknowledgements, retries, duplicate filter, @CALL addressing, long texts
 test/host/         host test for the hop sequence:
                    g++ -std=c++17 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto
 test/host/test_msg.cpp  text ACK/retry logic (build line at the top of the file)
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
-                   names, failover, two nets merging); see sim_main.cpp for the build
+                   names, failover, two nets merging, long-text slot grants); see sim_main.cpp for the build
 ```
 
 ## Version history
+
+**0.16.0:** long texts, up to 200 characters, sent as up to 5 fragments (TEXT header flags =
+index << 4 | count) with one sequence number and acknowledged once when complete. The manager
+grants the sender the free positions of the next frames (new beacon byte 40), so a long text
+takes about two frames, not five; JOIN and directory packets stay out of granted positions.
+Short texts are sent exactly as before. Mixed nets work, but nodes older than 0.16 don't
+reassemble long texts (0.15 shows the first fragment only); reflash all nodes to use them.
 
 **0.15.0:** text acknowledgement and retry. Receivers answer each text with an ACK
 (packet type 10, up to 13 per packet) in their own slot; the sender shows who heard it and
