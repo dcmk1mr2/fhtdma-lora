@@ -8,6 +8,7 @@
 #include "terminal.h"
 #include "timebase.h"
 #include "net.h"
+#include "pos.h"
 
 namespace app {
 
@@ -35,7 +36,7 @@ struct NodeStats {
   uint32_t lastHeardMs;
 };
 static NodeStats s_stats[256];
-static uint32_t s_rxByType[9];  // packets of this net received, by PktType
+static uint32_t s_rxByType[PKT_TYPE_COUNT];  // packets of this net received, by PktType
 
 static uint16_t nextSeq() { return __atomic_fetch_add(&s_seq, 1, __ATOMIC_RELAXED); }
 
@@ -63,7 +64,7 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
     s_foreignNet++;
     return;
   }
-  s_rxByType[h.type < 9 ? h.type : 0]++;
+  s_rxByType[pktTypeIndex(h.type)]++;
   net::onPacket(h.type, h.src, p, plen, info.slot, info.rssi);
   uint8_t me = net::myAddr();
   // Only meaningful once addresses are real: static slots, or joined to a managed net.
@@ -169,6 +170,9 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
     case PKT_VOICE:
       voice::onPacket(h.src, h.seq, h.flags, p, plen);
       break;
+    case PKT_POS:
+      pos::onPacket(h.src, p, plen, info.rssi, info.snr);
+      break;
     default:
       break;
   }
@@ -206,6 +210,12 @@ static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_
     return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
   }
   if (s_testMode) return buildTest(buf, max, stampOffset);
+  // Position report when one is due (also our keepalive and, on ham bands, ID).
+  {
+    uint8_t pl[pos::PAYLOAD_LEN];
+    size_t n = pos::takeReady(pl, sizeof(pl));
+    if (n) return buildPacket(PKT_POS, 0, pl, n, buf, max);
+  }
   // Static mode: send our call sign every 10 frames so others can show it.
   if (g_settings.netMode == NetMode::Static && slot - radio::lastOwnTxSlot() >= (int64_t)10 * net::currentN()) {
     uint8_t call8[8] = {0};
@@ -331,9 +341,9 @@ void printStats(Print& out) {
   out.printf("radio: tx %lu, tx fail %lu, late %lu, overrun %lu, rx %lu, crc err %lu, queue full %lu, other nets %lu\r\n",
              (unsigned long)c.txOk, (unsigned long)c.txFail, (unsigned long)c.txLate, (unsigned long)c.txOverrun,
              (unsigned long)c.rxOk, (unsigned long)c.rxCrc, (unsigned long)c.queueFull, (unsigned long)s_foreignNet);
-  static const char* tn[9] = {"?", "text", "test", "timebcn", "netbcn", "join", "dir", "alive", "voice"};
+  static const char* tn[] = {"?", "text", "test", "timebcn", "netbcn", "join", "dir", "alive", "voice", "pos"};
   out.print("by type:   ");
-  for (int i = 1; i < 9; i++) out.printf(" %s %lu/%lu", tn[i], (unsigned long)c.txByType[i], (unsigned long)s_rxByType[i]);
+  for (int i = 1; i < (int)(sizeof(tn) / sizeof(tn[0])); i++) out.printf(" %s %lu/%lu", tn[i], (unsigned long)c.txByType[i], (unsigned long)s_rxByType[i]);
   out.print("  (tx/rx)\r\n");
 }
 

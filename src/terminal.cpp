@@ -7,6 +7,8 @@
 #include "net.h"
 #include "radio.h"
 #include "settings.h"
+#include "pos.h"
+#include <math.h>
 #include "timebase.h"
 #include <stdarg.h>
 
@@ -50,7 +52,8 @@ static void help() {
       "  text                 enter text mode (type exit to leave)\r\n"
       "  test on|off          test mode: send a ping every interval, log what is heard\r\n"
       "  stats [reset]        per-node packet counts, loss, RSSI, time error\r\n"
-      "  who                  nodes on the net: call, address, slot, last heard\r\n"
+      "  who                  nodes on the net: call, address, slot, last heard, distance\r\n"
+      "  pos                  my position and every position report heard (distance, bearing)\r\n"
       "  audio                mic level, PTT and audio test status\r\n"
       "  audio loop on|off|ptt|codec  mic to speaker: always, off, while PTT held, or through Codec2\r\n"
       "  audio tone on|off    1 kHz test tone on the audio output\r\n"
@@ -76,6 +79,9 @@ static void help() {
       "  set codec <rate>     Codec2 bit rate: 3200, 2400 (default), 1600 or 1200\r\n"
       "  set stationid <how>  ham bands: both (CW + RTTY, default) | cw | fsk | lora (packet only)\r\n"
       "  set idfreq <MHz>     CW/RTTY ID frequency, or 'default' (the fixed channel)\r\n"
+      "  set posint <s>       position report at least every s seconds (10-3600, 0 = off)\r\n"
+      "  set posecho <how>    received reports on the terminal: line | csv | off\r\n"
+      "  set pos <lat> <lon> [alt_m]  fixed position (no GPS), or: set pos gps\r\n"
       "  pinscan              find which GPIO a signal (e.g. GPS TX) is wired to\r\n"
       "  reboot               restart the board\r\n"
       "Settings are saved automatically.\r\n");
@@ -105,6 +111,12 @@ static void showSettings() {
   Serial.printf("  interval  %u ms\r\n", g_settings.testIntervalMs);
   Serial.printf("  time      %s\r\n", timeModeName(g_settings.timeMode));
   Serial.printf("  voice     %s, codec %u\r\n", g_settings.voiceOn ? "on" : "off", g_settings.voiceBitrate);
+  if (g_settings.posFixed)
+    Serial.printf("  pos       fixed %.6f %.6f, %.0f m\r\n", g_settings.posLatE7 / 1e7, g_settings.posLonE7 / 1e7, g_settings.posAltCm / 100.0);
+  else
+    Serial.print("  pos       from GPS\r\n");
+  Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
+                g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  stationid %s, idfreq %.3f MHz%s\r\n", stationIdName(g_settings.stationId), idFreqMHz(),
                 bandIsHam(g_settings.band) ? "" : " (amateur bands only)");
   Serial.printf("  gps       rx %d, tx %d, pps %d  (-1 = not wired)\r\n", g_settings.gpsRx, g_settings.gpsTx,
@@ -295,6 +307,21 @@ static void cmdSet(char* key, char* val, bool extra) {
     if (m != StationId::Lora)
       Serial.printf("ID: DE %s by %s on %.3f MHz, every 9 min while transmitting and 20 s after the last transmission\r\n",
                     g_settings.name, m == StationId::Cw ? "CW" : m == StationId::Fsk ? "RTTY" : "CW then RTTY", idFreqMHz());
+  } else if (!strcasecmp(key, "posint")) {
+    long v;
+    if (!parseNum(val, 0, 3600, v) || (v > 0 && v < 10)) {
+      Serial.print("posint must be 0 (off) or 10-3600 seconds\r\n");
+      return;
+    }
+    g_settings.posIntervalSec = (uint16_t)v;
+  } else if (!strcasecmp(key, "posecho")) {
+    if (!strcasecmp(val, "off")) g_settings.posEcho = 0;
+    else if (!strcasecmp(val, "line")) g_settings.posEcho = 1;
+    else if (!strcasecmp(val, "csv")) g_settings.posEcho = 2;
+    else {
+      Serial.print("usage: set posecho line|csv|off\r\n");
+      return;
+    }
   } else if (!strcasecmp(key, "idfreq")) {
     if (!strcasecmp(val, "default")) {
       g_settings.idFreqKHz = 0;
@@ -472,6 +499,28 @@ static void runCommand(char* line) {
     help();
   } else if (!strcasecmp(cmd, "status")) {
     app::printStatus(Serial);
+  } else if (!strcasecmp(cmd, "pos")) {
+    pos::printPos(Serial);
+  } else if (!strcasecmp(cmd, "set") && a1 && !strcasecmp(a1, "pos")) {
+    if (a2 && !strcasecmp(a2, "gps") && !a3) {
+      g_settings.posFixed = false;
+      settingsSave();
+      Serial.print("Position from the GPS.\r\n");
+    } else if (a2 && a3) {
+      double lat = atof(a2), lon = atof(a3), alt = a4 ? atof(a4) : 0;
+      if (lat < -90 || lat > 90 || lon < -180 || lon > 180 || alt < -500 || alt > 50000) {
+        Serial.print("usage: set pos <lat> <lon> [alt_m], decimal degrees, e.g. set pos 37.3318 -122.0312 25\r\n");
+        return;
+      }
+      g_settings.posFixed = true;
+      g_settings.posLatE7 = (int32_t)lround(lat * 1e7);
+      g_settings.posLonE7 = (int32_t)lround(lon * 1e7);
+      g_settings.posAltCm = (int32_t)lround(alt * 100);
+      settingsSave();
+      Serial.printf("Fixed position %.6f %.6f, %.0f m (set pos gps to use the GPS again)\r\n", lat, lon, alt);
+    } else {
+      Serial.print("usage: set pos <lat> <lon> [alt_m]  |  set pos gps\r\n");
+    }
   } else if (!strcasecmp(cmd, "who")) {
     net::printWho(Serial);
   } else if (!strcasecmp(cmd, "gps")) {

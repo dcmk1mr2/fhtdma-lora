@@ -45,6 +45,10 @@ struct Settings {
   Band band;
   StationId stationId;    // amateur bands: how the node identifies (97.119)
   uint32_t idFreqKHz;     // fixed CW/RTTY ID frequency, 0 = the fixed channel (set ch)
+  uint16_t posIntervalSec;  // position report at least this often; 0 = no reports
+  uint8_t posEcho;          // received reports on the terminal: 0 off, 1 line, 2 CSV
+  bool posFixed;            // use the fixed position below instead of GPS
+  int32_t posLatE7, posLonE7, posAltCm;
 };
 
 extern Settings g_settings;

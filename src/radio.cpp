@@ -143,8 +143,8 @@ static void startTx(TxItem& it) {
     s_state = State::Tx;
     digitalWrite(PIN_LED, LED_ON);
     uint8_t ty = it.len ? (it.buf[0] & 0x3F) : 0;
-    s_counters.txByType[ty < 9 ? ty : 0]++;
-    if (g_settings.stationId == StationId::Lora && (ty == PKT_ALIVE || ty == PKT_TEST)) {
+    s_counters.txByType[pktTypeIndex(ty)]++;
+    if (g_settings.stationId == StationId::Lora && (ty == PKT_ALIVE || ty == PKT_TEST || ty == PKT_POS)) {
       s_lastIdMs = millis();
       s_txSinceId = false;
     } else {

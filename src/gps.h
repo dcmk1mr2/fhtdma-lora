@@ -18,6 +18,19 @@ struct Summary {
   bool ppsRecent;   // PPS edge in the last 2 s
 };
 Summary summary();
+
+// Latest position fix (main loop only; TinyGPS++ isn't thread safe).
+struct Fix {
+  bool valid;         // location updated in the last 3 s
+  double lat, lon;    // degrees
+  float altM;         // metres above mean sea level
+  float speedMps;
+  float courseDeg;
+  float hdop;
+  uint8_t sats;
+  uint32_t unixTime;  // 0 if date/time not known
+};
+Fix fix();
 uint32_t ppsCount();
 
 }  // namespace gps

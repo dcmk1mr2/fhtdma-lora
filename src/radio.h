@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "packet.h"
 
 // Radio and TDMA scheduler. A dedicated task on core 0 owns the radio.
 //
@@ -57,7 +58,7 @@ int64_t lastOwnTxSlot();    // last slot this node transmitted in one of its own
 
 struct Counters {
   uint32_t txOk, txFail, rxOk, rxCrc, queueFull, txLate, txOverrun;
-  uint32_t txByType[9];  // packets started, by PktType (index 0 = unknown)
+  uint32_t txByType[PKT_TYPE_COUNT];  // packets started, by PktType (index 0 = unknown)
   uint32_t rfIds;        // CW/RTTY station IDs sent
 };
 const Counters& counters();

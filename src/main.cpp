@@ -11,6 +11,7 @@
 #include "gps.h"
 #include "net.h"
 #include "pmu.h"
+#include "pos.h"
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
@@ -77,6 +78,7 @@ void loop() {
   radio::loop();
   net::loop();
   app::loop();
+  pos::loop();
   terminal::loop();
   display::loop();
   audio::loop();

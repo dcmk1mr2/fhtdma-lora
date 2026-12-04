@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.11.0**.
+bench, from one board acting as time master. Current version: **0.14.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -14,9 +14,9 @@ bench, from one board acting as time master. Current version: **0.11.0**.
 | Heltec WiFi LoRa 32 V2 | SX1276 | `heltec_v2` |
 
 All boards use the same packet format and settings, so they can share a net (on the same
-band). Hardware testing so far is on Heltec V3.2 boards (up to 6 nodes, static slots,
-bench time, voice); the other builds are compile-checked, and managed mode still has an
-open bug on hardware (several nodes can end up as manager).
+band). Hardware testing so far is on Heltec V3.2 boards (up to 6 nodes): static and managed
+slots, bench time, CW/RTTY station ID and voice (voice quality still poor, waiting on better
+audio hardware). The other boards' builds are compile-checked only.
 Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
 ## How it works
@@ -37,7 +37,9 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 - **Voice (Heltec V3):** Codec2 push-to-talk at 3200, 2400 (default), 1600 or 1200 bit/s.
   The talker gets every slot while PTT is held.
 - **Bands:** `set band 915` (Part 15, default), `33cm` or `70cm` (Part 97: needs
-  `set mycall`, sends the call sign as plain ASCII at least every 10 frames).
+  `set mycall`; identifies by CW and RTTY on a fixed frequency).
+- **Position reports:** each node sends its GPS position (or a fixed one) in its own slot,
+  more often when it moves or climbs; `pos` lists everyone's position, distance and bearing.
 
 ### How a net forms (managed mode)
 
@@ -197,6 +199,42 @@ counters (packets, lost, encode/decode time). `audio gain` sets playback volume.
 Codec2 comes from https://github.com/meshtastic/ESP32_Codec2 (pinned in platformio.ini,
 heltec_v3 env only). It downloads on the first build.
 
+## Position reports
+
+Every node with a GPS fix (or a fixed position from `set pos`) sends a position report
+(packet type 9) in its own slot:
+
+- at least every `set posint` seconds (default 120, 10-3600, 0 = off),
+- sooner when it has moved 250 m, climbed or descended 150 m, or turned 30 degrees while
+  going faster than 3 m/s (so a balloon or a car reports more often than a parked node),
+- but not more than once per 15 s.
+
+A report holds latitude, longitude, altitude, GPS time, speed, course, climb rate,
+satellites, HDOP, a battery field (0 for now), the ESP32-S3 chip temperature and the call
+sign (37 bytes, fits a 48-byte text-size packet). It counts as the keepalive in managed
+mode and as LoRa station ID. Nodes on 0.13 and older ignore it.
+
+```
+pos                       my position, then every report heard: distance, bearing, age, RSSI
+who                       now has a distance column (managed mode)
+set posint <s>            report interval (0 = off)
+set posecho line|csv|off  print received reports as a line (default), a $POS CSV line, or not
+set pos <lat> <lon> [alt] fixed position for a node without GPS (decimal degrees, metres)
+set pos gps               use the GPS again
+```
+
+A received report prints like:
+
+```
+[POS W6MRR-2] 37.33180 -122.03120 alt 25 m, 0 km/h 000, climb +0.0 m/s, 1.2 km at 045 deg
+```
+
+and with `set posecho csv`:
+
+```
+$POS,call,addr,unix_time,lat,lon,alt_m,speed_kmh,course,climb_ms,sats,hdop,batt_mV,temp_C,rssi,snr,dist_km,bearing
+```
+
 ## LilyGO T-Beam
 
 Build `tbeam` for the SX1276 radio or `tbeam_sx1262` for the SX1262 (the radio module's
@@ -302,7 +340,8 @@ gps                  GPS time, fix, satellites, PPS
 text                 enter text mode (type exit or /exit to leave, or press RST)
 test on|off          ping in every own slot (hop on) or every interval (hop off)
 stats [reset]        per-node packet counts, loss, RSSI, time error
-who                  nodes on the net: call sign, address, slot, role, last heard
+who                  nodes on the net: call sign, address, slot, role, last heard, distance
+pos                  my position and all position reports heard
 audio                mic level, PTT state, audio test status
 audio loop on|off|ptt  mic to speaker: always, off, or only while PTT is held
 audio loop codec       while PTT is held: mic -> Codec2 -> speaker, no radio
@@ -329,6 +368,9 @@ set voice on|off     PTT sends Codec2 voice (default on)
 set codec <rate>     Codec2 3200, 2400 (default), 1600 or 1200
 set stationid <how>  ham bands: both (CW + RTTY, default) | cw | fsk | lora
 set idfreq <MHz>     CW/RTTY ID frequency (default: the fixed channel)
+set posint <s>       position report interval, 10-3600 s (default 120, 0 = off)
+set posecho <how>    line (default) | csv | off: how received reports print
+set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
 ```
@@ -403,6 +445,7 @@ src/audio.*        INMP441 I2S mic, MAX98357A I2S out (or sigma-delta), PTT, aud
 src/voice.*        Codec2 push-to-talk: encode, floor control, jitter buffer, decode
 src/net.*          net manager: listen, join, slot map, N growth, call signs, failover
 src/pmu.*          T-Beam power chip (AXP192/AXP2101): powers the radio and GPS
+src/pos.*          position reports: when to send, encode/decode, pos command, distances
 test/host/         host test for the hop sequence:
                    g++ -std=c++17 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
@@ -410,6 +453,11 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.14.0:** position reports (packet type 9): GPS or fixed position, sent at least every
+`set posint` seconds and sooner when moving, climbing or turning; `pos` command, distance in
+`who`, `set posecho line|csv|off`, `set pos <lat> <lon> [alt]` for nodes without GPS. A report
+also serves as keepalive and LoRa ID. Talks to 0.13.x (older nodes ignore the reports).
 
 **0.13.0:** Part 97 station ID by CW (20 wpm) and RTTY (45 baud, 170 Hz shift) on a fixed,
 settable frequency: `set stationid both|cw|fsk|lora` (default both) and `set idfreq <MHz>`

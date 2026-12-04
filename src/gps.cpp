@@ -65,6 +65,24 @@ void loop() {
   }
 }
 
+Fix fix() {
+  Fix f = {};
+  f.valid = hasFix();
+  if (!f.valid) return f;
+  f.lat = s_gps.location.lat();
+  f.lon = s_gps.location.lng();
+  f.altM = s_gps.altitude.isValid() ? (float)s_gps.altitude.meters() : 0.0f;
+  f.speedMps = s_gps.speed.isValid() ? (float)s_gps.speed.mps() : 0.0f;
+  f.courseDeg = s_gps.course.isValid() ? (float)s_gps.course.deg() : 0.0f;
+  f.hdop = s_gps.hdop.isValid() ? (float)s_gps.hdop.hdop() : 0.0f;
+  f.sats = s_gps.satellites.isValid() ? (uint8_t)s_gps.satellites.value() : 0;
+  if (s_gps.date.isValid() && s_gps.time.isValid() && s_gps.date.year() >= 2020) {
+    int64_t days = daysFromCivil(s_gps.date.year(), s_gps.date.month(), s_gps.date.day());
+    f.unixTime = (uint32_t)(days * 86400 + s_gps.time.hour() * 3600 + s_gps.time.minute() * 60 + s_gps.time.second());
+  }
+  return f;
+}
+
 bool hasFix() { return s_gps.location.isValid() && s_gps.location.age() < 3000; }
 uint32_t ppsCount() { return s_ppsCount; }
 

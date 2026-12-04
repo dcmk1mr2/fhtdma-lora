@@ -20,7 +20,10 @@ enum PktType : uint8_t {
   PKT_DIR = 6,     // directory: up to 3 x (permanent ID, short address, name)
   PKT_ALIVE = 7,   // keepalive / station ID: payload = 8-byte call sign
   PKT_VOICE = 8,   // Codec2 voice: header flags = mode<<4 | frames, payload = frames (floor mode)
+  PKT_POS = 9,     // position report: 29 bytes of position + 8-byte call sign (pos.h)
 };
+#define PKT_TYPE_COUNT 16  // counters are kept for types 0..15
+inline uint8_t pktTypeIndex(uint8_t t) { return t < PKT_TYPE_COUNT ? t : 0; }
 
 #define ADDR_NONE 0xFF
 

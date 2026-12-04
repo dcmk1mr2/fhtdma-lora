@@ -210,4 +210,4 @@
 #define PKT_PAYLOAD_MAX 64
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
 
-#define FW_VERSION     "0.13.0-voice"
+#define FW_VERSION     "0.14.0"

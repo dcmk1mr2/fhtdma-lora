@@ -2,6 +2,7 @@
 #include "voice.h"
 #include "config.h"
 #include "packet.h"
+#include "pos.h"
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
@@ -998,20 +999,20 @@ void printStatus(Print& out) {
 }
 
 void printWho(Print& out) {
-  out.print("name      addr  slot  role      heard(s ago)  ID\r\n");
+  out.print("name      addr  slot  role      heard(s ago)  ID        distance\r\n");
   int shown = 0;
   for (auto& e : s_dir) {
     if (!e.permId || !e.active) continue;
-    int pos = -1;
+    int slotPos = -1;
     for (int p = 1; p < s_sch.n; p++)
-      if (s_sch.owner[p] == e.addr) { pos = p; break; }
+      if (s_sch.owner[p] == e.addr) { slotPos = p; break; }
     const char* role = "";
     if (e.permId == s_mgrId || (s_role == Role::Manager && e.permId == s_permId)) role = "manager";
     for (int k = 0; k < 3; k++)
       if (s_deputies[k] == e.addr) role = k == 0 ? "deputy1" : k == 1 ? "deputy2" : "deputy3";
-    out.printf("%-8s  %4u  %4d  %-8s  %12lu  %08lX%s\r\n", e.name, e.addr, pos, role,
+    out.printf("%-8s  %4u  %4d  %-8s  %12lu  %08lX  %s\r\n", e.name, e.addr, slotPos, role,
                (unsigned long)((millis() - e.lastHeardMs) / 1000), (unsigned long)e.permId,
-               e.permId == s_permId ? " (me)" : "");
+               e.permId == s_permId ? "(me)" : pos::distanceLabel(e.addr));
     shown++;
   }
   if (!shown) out.print("(directory empty)\r\n");
