@@ -99,6 +99,68 @@ static void tune(uint8_t ch) {
   s_curChannel = ch;
 }
 
+// ---------------------------------------------------------------------------
+// Idle-time channel survey and listen-before-talk
+//
+// While hopping, every slot is sampled 3 times (instantaneous RSSI) on its hop
+// channel. Slots where this node transmitted or heard a packet of its own net
+// don't count; the rest show what else is on each channel. A packet from
+// another net (other LoRa users) marks the slot busy whatever its level.
+// Before sending in its own slot a node checks the channel once more and
+// holds the packet for its next slot if the level is above `set lbt`.
+
+static ChanStat s_chan[127];
+static float s_svMax = -200.0f;
+static uint8_t s_svN = 0;          // samples taken this slot
+static bool s_svExclude = false;   // we sent, or heard our own net
+static bool s_svForeign = false;   // heard another net's packet
+static uint8_t s_svCh = 0;
+static const int32_t SV_AT_US[3] = {30000, 75000, 120000};
+
+static float instRssi() {
+#ifdef RADIO_SX1262
+  return s_radio.getRSSI(false);
+#else
+  return s_radio.getRSSI(false, true);
+#endif
+}
+
+static bool lbtBusy(float dbm) { return g_settings.lbtDbm != 0 && dbm > g_settings.lbtDbm; }
+
+// Busy threshold for the survey: the LBT level, or -90 dBm with LBT off.
+static float surveyThreshold() { return g_settings.lbtDbm != 0 ? g_settings.lbtDbm : -90.0f; }
+
+// Radio task, at the start of a slot we may send in: about 1.5 ms of
+// listening on the new channel, then one RSSI reading.
+static bool channelClear(int64_t slotStartNet) {
+  if (g_settings.lbtDbm == 0) return true;
+  while (timebase::nowUs() < slotStartNet + 1500) {
+  }
+  float r = instRssi();
+  if (!lbtBusy(r)) return true;
+  s_counters.lbtHeld++;
+  if (s_svN == 0 || r > s_svMax) s_svMax = r;
+  s_svN++;
+  return false;
+}
+
+static void surveyCommit() {
+  if (s_svN && !s_svExclude && s_svCh < 127) {
+    // 70 cm: hop channels share 10 frequencies, so count by frequency.
+    ChanStat& c = s_chan[g_settings.band == Band::Ham70 ? s_svCh % CH70_COUNT : s_svCh];
+    if (c.slots == 0) c.avgDbm = c.peakDbm = s_svMax;
+    c.slots++;
+    if (s_svForeign || s_svMax > surveyThreshold()) c.busy++;
+    if (s_svForeign) c.foreign++;
+    c.avgDbm += (s_svMax - c.avgDbm) / (c.slots < 16 ? c.slots : 16);
+    if (s_svMax > c.peakDbm) c.peakDbm = s_svMax;
+  }
+  s_svN = 0;
+  s_svMax = -200.0f;
+  s_svExclude = false;
+  s_svForeign = false;
+}
+
 uint32_t airtimeUs(size_t len) { return (uint32_t)s_radio.getTimeOnAir(len); }
 
 static volatile bool s_idBlocked = false;
@@ -142,6 +204,7 @@ static void startTx(TxItem& it) {
   int st = s_radio.startTransmit(it.buf, it.len);
   if (st == RADIOLIB_ERR_NONE) {
     s_state = State::Tx;
+    s_svExclude = true;  // this slot says nothing about other users
     digitalWrite(PIN_LED, LED_ON);
     uint8_t ty = it.len ? (it.buf[0] & 0x3F) : 0;
     s_counters.txByType[pktTypeIndex(ty)]++;
@@ -193,9 +256,12 @@ static void handleIrq() {
     startRx();
     if (st == RADIOLIB_ERR_NONE) {
       s_counters.rxOk++;
+      if (len >= 2 && it.buf[1] != netTag()) s_svForeign = true;
+      else s_svExclude = true;
       xQueueSend(s_rxQueue, &it, 0);
     } else {
       s_counters.rxCrc++;
+      s_svExclude = true;  // could have been ours
     }
   }
 }
@@ -276,6 +342,12 @@ static void runUnslotted() {
       it.stampOffset = (int8_t)stamp;
       startTx(it);
     } else if (xQueueReceive(s_txQueue, &it, 0) == pdTRUE) {
+      if (g_settings.lbtDbm != 0 && lbtBusy(instRssi())) {
+        s_counters.lbtHeld++;
+        xQueueSendToFront(s_txQueue, &it, 0);  // channel busy: try again in a moment
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20 + random(0, 60)));
+        return;
+      }
       startTx(it);
     }
   }
@@ -308,6 +380,7 @@ static void runSlotted() {
       s_hopping = false;  // retune at the next slot
       return;
     }
+    surveyCommit();  // the slot that just ended
     s_hopping = true;
     s_curSlot = slot;
     digitalWrite(PIN_SLOT_DEBUG, HIGH);
@@ -328,6 +401,7 @@ static void runSlotted() {
                                (hopCh == g_settings.channel && net::position(slot) != 0));
     tune(hopCh);
     startRx();
+    s_svCh = hopCh;
     while (esp_timer_get_time() - pulseStart < 100) {}  // at least 100 us wide, easy to catch
     digitalWrite(PIN_SLOT_DEBUG, LOW);
 
@@ -374,6 +448,13 @@ static void runSlotted() {
       } else if (voice::floorBusy() && use != net::SlotUse::Beacon) {
         use = net::SlotUse::None;
       }
+      // Listen before talk: if someone else is on this slot's channel right now,
+      // stay quiet and keep everything for our next slot. The manager's beacon,
+      // bench sync beacons, voice and station ID are sent regardless.
+      if ((use == net::SlotUse::Own || use == net::SlotUse::Borrowed || use == net::SlotUse::Scheduled) &&
+          !channelClear(slotStart)) {
+        use = net::SlotUse::None;  // a JOIN or DIRECTORY packet is simply sent again later
+      }
       if (use == net::SlotUse::Own) {
         havePending = fillFromQueueOrFiller(SlotKind::Own, slot, pending, pendingFromQueue);
         if (havePending && pending.len >= PKT_HEADER_LEN) {
@@ -413,7 +494,18 @@ static void runSlotted() {
     havePending = false;
   }
 
+  // Survey samples while listening.
   int64_t nextNet = havePending ? txAtNet : (slot + 1) * SLOT_US;
+  if (g_settings.survey && s_svN < 3 && s_state == State::Rx) {
+    int64_t at = slotStart + SV_AT_US[s_svN];
+    if (now >= at) {
+      float r = instRssi();
+      if (s_svN == 0 || r > s_svMax) s_svMax = r;
+      s_svN++;
+      if (s_svN < 3) at = slotStart + SV_AT_US[s_svN];
+    }
+    if (s_svN < 3 && at < nextNet && at > now) nextNet = at;
+  }
   waitUntil(timebase::localUs() + (nextNet - timebase::nowUs()));
 }
 
@@ -593,6 +685,8 @@ bool hopping() { return s_hopping; }
 int64_t currentSlot() { return s_curSlot; }
 uint8_t currentChannel() { return s_curChannel; }
 int32_t txLatencyUs() { return s_txLatencyUs; }
+const ChanStat* channelStats() { return s_chan; }
+void resetChannelStats() { memset(s_chan, 0, sizeof(s_chan)); }
 int txQueueSpace() { return s_txQueue ? (int)uxQueueSpacesAvailable(s_txQueue) : 0; }
 int64_t lastOwnTxSlot() { return s_lastOwnTxSlot; }
 const Counters& counters() { return s_counters; }

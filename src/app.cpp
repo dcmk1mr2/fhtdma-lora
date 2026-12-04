@@ -341,9 +341,10 @@ void printStats(Print& out) {
   }
   if (!shown) out.print("(no nodes heard yet)\r\n");
   const radio::Counters& c = radio::counters();
-  out.printf("radio: tx %lu, tx fail %lu, late %lu, overrun %lu, rx %lu, crc err %lu, queue full %lu, other nets %lu\r\n",
+  out.printf("radio: tx %lu, tx fail %lu, late %lu, overrun %lu, rx %lu, crc err %lu, queue full %lu, other nets %lu, busy-held %lu\r\n",
              (unsigned long)c.txOk, (unsigned long)c.txFail, (unsigned long)c.txLate, (unsigned long)c.txOverrun,
-             (unsigned long)c.rxOk, (unsigned long)c.rxCrc, (unsigned long)c.queueFull, (unsigned long)s_foreignNet);
+             (unsigned long)c.rxOk, (unsigned long)c.rxCrc, (unsigned long)c.queueFull, (unsigned long)s_foreignNet,
+             (unsigned long)c.lbtHeld);
   static const char* tn[] = {"?", "text", "test", "timebcn", "netbcn", "join", "dir", "alive", "voice", "pos", "ack"};
   out.print("by type:   ");
   for (int i = 1; i < (int)(sizeof(tn) / sizeof(tn[0])); i++) out.printf(" %s %lu/%lu", tn[i], (unsigned long)c.txByType[i], (unsigned long)s_rxByType[i]);

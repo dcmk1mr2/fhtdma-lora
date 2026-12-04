@@ -54,6 +54,7 @@ static void help() {
       "  stats [reset]        per-node packet counts, loss, RSSI, time error\r\n"
       "  who                  nodes on the net: call, address, slot, last heard, distance\r\n"
       "  pos                  my position and every position report heard (distance, bearing)\r\n"
+      "  scan [all|reset]     idle-time channel survey: busy channels, other LoRa nets\r\n"
       "  audio                mic level, PTT and audio test status\r\n"
       "  audio loop on|off|ptt|codec  mic to speaker: always, off, while PTT held, or through Codec2\r\n"
       "  audio tone on|off    1 kHz test tone on the audio output\r\n"
@@ -82,6 +83,8 @@ static void help() {
       "  set posint <s>       position report at least every s seconds (10-3600, 0 = off)\r\n"
       "  set posecho <how>    received reports on the terminal: line | csv | off\r\n"
       "  set retries <n>      resend an unacknowledged text up to n times (0-5, default 2)\r\n"
+      "  set lbt <dBm>|off    listen before talk: skip own slot if the channel is above dBm (default -90)\r\n"
+      "  set survey on|off    measure idle channels for the scan report (default on)\r\n"
       "  set pos <lat> <lon> [alt_m]  fixed position (no GPS), or: set pos gps\r\n"
       "  pinscan              find which GPIO a signal (e.g. GPS TX) is wired to\r\n"
       "  reboot               restart the board\r\n"
@@ -119,6 +122,8 @@ static void showSettings() {
   Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
+  if (g_settings.lbtDbm) Serial.printf("  lbt       %d dBm, survey %s\r\n", g_settings.lbtDbm, g_settings.survey ? "on" : "off");
+  else Serial.printf("  lbt       off, survey %s\r\n", g_settings.survey ? "on" : "off");
   Serial.printf("  stationid %s, idfreq %.3f MHz%s\r\n", stationIdName(g_settings.stationId), idFreqMHz(),
                 bandIsHam(g_settings.band) ? "" : " (amateur bands only)");
   Serial.printf("  gps       rx %d, tx %d, pps %d  (-1 = not wired)\r\n", g_settings.gpsRx, g_settings.gpsTx,
@@ -316,6 +321,21 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.posIntervalSec = (uint16_t)v;
+  } else if (!strcasecmp(key, "lbt")) {
+    long v;
+    if (!strcasecmp(val, "off")) g_settings.lbtDbm = 0;
+    else if (parseNum(val, -120, -40, v)) g_settings.lbtDbm = (int8_t)v;
+    else {
+      Serial.print("usage: set lbt <-120..-40 dBm> | off\r\n");
+      return;
+    }
+  } else if (!strcasecmp(key, "survey")) {
+    if (!strcasecmp(val, "on")) g_settings.survey = true;
+    else if (!strcasecmp(val, "off")) g_settings.survey = false;
+    else {
+      Serial.print("usage: set survey on|off\r\n");
+      return;
+    }
   } else if (!strcasecmp(key, "retries")) {
     long v;
     if (!parseNum(val, 0, 5, v)) {
@@ -496,6 +516,8 @@ static void pinScan() {
   Serial.print("PPS shows 2 edges per second, and only once the GPS has a fix. Reboot after changing pins.\r\n");
 }
 
+static void printScan(bool all);
+
 static void runCommand(char* line) {
   char* cmd = strtok(line, " \t");
   if (!cmd) return;
@@ -510,6 +532,13 @@ static void runCommand(char* line) {
     app::printStatus(Serial);
   } else if (!strcasecmp(cmd, "pos")) {
     pos::printPos(Serial);
+  } else if (!strcasecmp(cmd, "scan")) {
+    if (a1 && !strcasecmp(a1, "reset")) {
+      radio::resetChannelStats();
+      Serial.print("Channel survey cleared.\r\n");
+    } else {
+      printScan(a1 && !strcasecmp(a1, "all"));
+    }
   } else if (!strcasecmp(cmd, "set") && a1 && !strcasecmp(a1, "pos")) {
     if (a2 && !strcasecmp(a2, "gps") && !a3) {
       g_settings.posFixed = false;
@@ -578,6 +607,55 @@ static bool isExitWord(const char* s) {
   for (const char* w : words)
     if (!strcasecmp(s, w)) return true;
   return false;
+}
+
+// `scan`: what the idle-time survey has seen on each channel.
+static void printScan(bool all) {
+  const radio::ChanStat* cs = radio::channelStats();
+  int nch = g_settings.band == Band::Ham70 ? CH70_COUNT : 127;
+  float thr = g_settings.lbtDbm != 0 ? g_settings.lbtDbm : -90.0f;
+  uint32_t total = 0;
+  for (int i = 0; i < nch; i++) total += cs[i].slots;
+  Serial.printf("Channel survey: %lu quiet slots measured on %d channels, busy = above %.0f dBm or another LoRa net heard%s\r\n",
+                (unsigned long)total, nch, thr, g_settings.survey ? "" : " (survey off: set survey on)");
+  if (!total) {
+    Serial.print("(nothing yet: the survey runs while hopping)\r\n");
+    return;
+  }
+  // Map, one character per channel: ' ' no data, . <1% busy, - <5%, + <20%, # 20% or more.
+  Serial.print("map 0");
+  for (int i = 1; i < nch && i < 10; i++) Serial.print(" ");
+  Serial.print(nch > 10 ? "10        20        30        40        50        60        70        80        90        100       110       120\r\n    " : "\r\n    ");
+  char map[128 + 3];
+  for (int i = 0; i < nch; i++) {
+    const radio::ChanStat& c = cs[i];
+    float b = c.slots ? 100.0f * c.busy / c.slots : 0;
+    map[i] = !c.slots ? ' ' : b < 1 ? '.' : b < 5 ? '-' : b < 20 ? '+' : '#';
+  }
+  strcpy(map + nch, "\r\n");
+  Serial.print(map);
+  // Busiest channels first (or every channel with `scan all`).
+  int order[127];
+  for (int i = 0; i < nch; i++) order[i] = i;
+  auto pct = [&](int i) { return cs[i].slots ? (float)cs[i].busy / cs[i].slots : -1.0f; };
+  for (int i = 1; i < nch; i++)
+    for (int j = i; j > 0 && pct(order[j]) > pct(order[j - 1]); j--) {
+      int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
+    }
+  Serial.print("  ch      MHz   slots  busy%  other-net  avg dBm  peak dBm\r\n");
+  int shown = 0;
+  for (int k = 0; k < nch; k++) {
+    int i = all ? k : order[k];
+    const radio::ChanStat& c = cs[i];
+    if (!c.slots) continue;
+    if (!all && (shown >= 10 || c.busy == 0)) break;
+    Serial.printf("%4d %8.3f %7lu %6.1f %10lu %8.1f %9.1f\r\n", i, radio::channelMHz((uint8_t)i), (unsigned long)c.slots,
+                  100.0f * c.busy / c.slots, (unsigned long)c.foreign, c.avgDbm, c.peakDbm);
+    shown++;
+  }
+  if (!shown) Serial.print("(no busy channels seen)\r\n");
+  Serial.printf("Listen before talk: %s, %lu packets held for a later slot\r\n",
+                g_settings.lbtDbm ? "on" : "off", (unsigned long)radio::counters().lbtHeld);
 }
 
 static void handleLine() {

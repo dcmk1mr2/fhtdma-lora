@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.16.0**.
+bench, from one board acting as time master. Current version: **0.17.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -276,6 +276,35 @@ acknowledgements every node in the net should run 0.15 or later. Mixed nets stil
 For long texts every node should run 0.16: a 0.15 node shows only the first 42 characters,
 0.14 and older show each fragment as its own line. Short texts are unchanged.
 
+## Busy channels: survey and listen before talk
+
+While hopping, every node measures each slot's channel three times (30, 75 and 120 ms into
+the slot). Slots where it transmitted or heard its own net don't count; the rest show what
+else is on the band: repeaters, other LoRa systems, other nets of ours. A packet from another
+LoRa net marks its slot busy whatever its level. `scan` shows the result:
+
+```
+Channel survey: 18234 quiet slots measured on 127 channels, busy = above -90 dBm or another LoRa net heard
+map 0         10        20        30  ...
+    ......-....#.......+.........................
+  ch      MHz   slots  busy%  other-net  avg dBm  peak dBm
+  11  904.500     144   38.2          0    -84.1     -61.0
+```
+
+`scan all` lists every channel, `scan reset` starts over. Map: `.` under 1% busy, `-` under
+5%, `+` under 20%, `#` 20% or more.
+
+Listen before talk: about 1.5 ms into each slot it may send in, a node reads the channel
+once more. If it is above `set lbt` (default -90 dBm), it stays quiet and keeps the packet
+for its next slot (`scan` and `stats` count these). The manager's beacon, bench sync beacons,
+voice and station ID are sent regardless, so the net's timing doesn't depend on a quiet band.
+`set lbt off` disables it, `set survey off` stops the measuring.
+
+The hop pattern is not changed: every channel is still used equally (Part 15.247), and
+0.17 nodes work in a net with 0.16 nodes. Dropping busy channels from the hop set is
+possible later (at least 72 channels must stay so the 400 ms dwell limit holds with voice),
+but needs every node to agree on the set; the survey data shows whether it is worth it.
+
 ## LilyGO T-Beam
 
 Build `tbeam` for the SX1276 radio or `tbeam_sx1262` for the SX1262 (the radio module's
@@ -383,6 +412,7 @@ test on|off          ping in every own slot (hop on) or every interval (hop off)
 stats [reset]        per-node packet counts, loss, RSSI, time error
 who                  nodes on the net: call sign, address, slot, role, last heard, distance
 pos                  my position and all position reports heard
+scan [all|reset]     idle-time channel survey: busy channels, other LoRa nets
 audio                mic level, PTT state, audio test status
 audio loop on|off|ptt  mic to speaker: always, off, or only while PTT is held
 audio loop codec       while PTT is held: mic -> Codec2 -> speaker, no radio
@@ -413,6 +443,8 @@ set posint <s>       position report interval, 10-3600 s (default 120, 0 = off)
 set posecho <how>    line (default) | csv | off: how received reports print
 set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
 set retries <0-5>    resend an unacknowledged text up to this many times (default 2)
+set lbt <dBm>|off    listen before talk threshold, -120..-40 (default -90)
+set survey on|off    idle-time channel measuring for scan (default on)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
 ```
@@ -497,6 +529,12 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.17.0:** idle-time channel survey and listen before talk. Every node measures each hop
+channel in slots where its net is quiet and notes packets from other LoRa nets; `scan` shows
+busy channels. Before sending in its own slot a node checks the channel and holds the packet
+for its next slot if it is above `set lbt` (default -90 dBm). Hop pattern unchanged; works
+with 0.16 nodes.
 
 **0.16.0:** long texts, up to 200 characters, sent as up to 5 fragments (TEXT header flags =
 index << 4 | count) with one sequence number and acknowledged once when complete. The manager

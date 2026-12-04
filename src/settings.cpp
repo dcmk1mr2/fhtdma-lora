@@ -38,6 +38,8 @@ static void defaults() {
   g_settings.posIntervalSec = 120;
   g_settings.posEcho = 1;
   g_settings.textRetries = 2;
+  g_settings.lbtDbm = -90;
+  g_settings.survey = true;
   g_settings.posFixed = false;
   g_settings.posLatE7 = g_settings.posLonE7 = g_settings.posAltCm = 0;
 }
@@ -119,6 +121,8 @@ void settingsLoad() {
   g_settings.posIntervalSec = prefs.getUShort("pint", g_settings.posIntervalSec);
   g_settings.posEcho = prefs.getUChar("pecho", g_settings.posEcho);
   g_settings.textRetries = prefs.getUChar("tretry", g_settings.textRetries);
+  g_settings.lbtDbm = prefs.getChar("lbt", g_settings.lbtDbm);
+  g_settings.survey = prefs.getBool("survey", g_settings.survey);
   g_settings.posFixed = prefs.getBool("pfix", g_settings.posFixed);
   g_settings.posLatE7 = (int32_t)prefs.getULong("plat", (uint32_t)g_settings.posLatE7);
   g_settings.posLonE7 = (int32_t)prefs.getULong("plon", (uint32_t)g_settings.posLonE7);
@@ -127,6 +131,7 @@ void settingsLoad() {
   if (g_settings.posIntervalSec && (g_settings.posIntervalSec < 10 || g_settings.posIntervalSec > 3600)) g_settings.posIntervalSec = 120;
   if (g_settings.posEcho > 2) g_settings.posEcho = 1;
   if (g_settings.textRetries > 5) g_settings.textRetries = 2;
+  if (g_settings.lbtDbm != 0 && (g_settings.lbtDbm < -120 || g_settings.lbtDbm > -40)) g_settings.lbtDbm = -90;
   if ((uint8_t)g_settings.stationId > (uint8_t)StationId::Both) g_settings.stationId = StationId::Both;
 
   if (g_settings.channel >= CH_COUNT) g_settings.channel = CH_DEFAULT;
@@ -174,6 +179,8 @@ void settingsSave() {
   prefs.putUShort("pint", g_settings.posIntervalSec);
   prefs.putUChar("pecho", g_settings.posEcho);
   prefs.putUChar("tretry", g_settings.textRetries);
+  prefs.putChar("lbt", g_settings.lbtDbm);
+  prefs.putBool("survey", g_settings.survey);
   prefs.putBool("pfix", g_settings.posFixed);
   prefs.putULong("plat", (uint32_t)g_settings.posLatE7);
   prefs.putULong("plon", (uint32_t)g_settings.posLonE7);

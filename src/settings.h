@@ -50,6 +50,8 @@ struct Settings {
   bool posFixed;            // use the fixed position below instead of GPS
   int32_t posLatE7, posLonE7, posAltCm;
   uint8_t textRetries;      // resend an unacknowledged text up to this many times (0-5)
+  int8_t lbtDbm;            // listen before talk: hold a packet if the channel is above this (0 = off)
+  bool survey;              // sample idle channels for the scan report
 };
 
 extern Settings g_settings;

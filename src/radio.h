@@ -61,7 +61,19 @@ struct Counters {
   uint32_t txOk, txFail, rxOk, rxCrc, queueFull, txLate, txOverrun;
   uint32_t txByType[PKT_TYPE_COUNT];  // packets started, by PktType (index 0 = unknown)
   uint32_t rfIds;        // CW/RTTY station IDs sent
+  uint32_t lbtHeld;      // packets held for a later slot: channel busy (listen before talk)
 };
+
+// Idle-time survey of each hop channel (slots where our net was quiet).
+struct ChanStat {
+  uint32_t slots;   // slots measured
+  uint32_t busy;    // of those: level above the busy threshold, or another net heard
+  uint32_t foreign; // of those: a packet from another LoRa net heard
+  float avgDbm;     // running average of the slot's highest reading
+  float peakDbm;
+};
+const ChanStat* channelStats();  // 127 entries (70 cm uses the first CH70_COUNT)
+void resetChannelStats();
 const Counters& counters();
 
 }  // namespace radio
