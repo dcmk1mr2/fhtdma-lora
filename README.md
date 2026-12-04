@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.14.0**.
+bench, from one board acting as time master. Current version: **0.15.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -235,6 +235,35 @@ and with `set posecho csv`:
 $POS,call,addr,unix_time,lat,lon,alt_m,speed_kmh,course,climb_ms,sats,hdop,batt_mV,temp_C,rssi,snr,dist_km,bearing
 ```
 
+## Text messages and acknowledgements
+
+`text` enters text mode; each line you type (up to 42 characters) goes out in your next
+own slot. Every node that hears it answers with an acknowledgement (packet type 10) in its
+own slot, and after about two frames the terminal shows who heard it:
+
+```
+[me] net check, anyone on?
+[heard by 3: KD2ABC, W6MRR-2, K6ATV] "net check, anyon..."
+```
+
+Start a line with `@CALL ` to address one node, for example `@KD2ABC meet at 5`. Everyone
+still sees it, but only KD2ABC acknowledges it:
+
+```
+[delivered to KD2ABC] "@KD2ABC meet at..."
+[not acknowledged by KD2ABC after 3 tries] "@KD2ABC meet at..."
+```
+
+If nobody acknowledges a text (for a directed one: if the addressee doesn't), it is sent
+again with the same sequence number, up to `set retries` more times (0-5, default 2).
+Receivers show a repeated text once but acknowledge every copy, in case their first
+acknowledgement was lost. Up to 13 acknowledgements share one packet, and they go before
+position reports and keepalives in the slot. Up to 4 texts can wait for acknowledgement
+at a time; `status` shows how many are waiting.
+
+Nodes on 0.14 and older don't send acknowledgements and show a resent text twice, so for
+acknowledgements every node in the net should run 0.15 or later. Mixed nets still pass text.
+
 ## LilyGO T-Beam
 
 Build `tbeam` for the SX1276 radio or `tbeam_sx1262` for the SX1262 (the radio module's
@@ -337,7 +366,7 @@ on, sync word 0x12).
 help                 command list
 status               settings, radio, time, current slot and channel
 gps                  GPS time, fix, satellites, PPS
-text                 enter text mode (type exit or /exit to leave, or press RST)
+text                 enter text mode (type exit or /exit to leave, or press RST); @CALL addresses one node
 test on|off          ping in every own slot (hop on) or every interval (hop off)
 stats [reset]        per-node packet counts, loss, RSSI, time error
 who                  nodes on the net: call sign, address, slot, role, last heard, distance
@@ -371,6 +400,7 @@ set idfreq <MHz>     CW/RTTY ID frequency (default: the fixed channel)
 set posint <s>       position report interval, 10-3600 s (default 120, 0 = off)
 set posecho <how>    line (default) | csv | off: how received reports print
 set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
+set retries <0-5>    resend an unacknowledged text up to this many times (default 2)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
 ```
@@ -446,13 +476,22 @@ src/voice.*        Codec2 push-to-talk: encode, floor control, jitter buffer, de
 src/net.*          net manager: listen, join, slot map, N growth, call signs, failover
 src/pmu.*          T-Beam power chip (AXP192/AXP2101): powers the radio and GPS
 src/pos.*          position reports: when to send, encode/decode, pos command, distances
+src/msg.*          text acknowledgements, retries, duplicate filter, @CALL addressing
 test/host/         host test for the hop sequence:
                    g++ -std=c++17 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto
+test/host/test_msg.cpp  text ACK/retry logic (build line at the top of the file)
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
                    names, failover, two nets merging); see sim_main.cpp for the build
 ```
 
 ## Version history
+
+**0.15.0:** text acknowledgement and retry. Receivers answer each text with an ACK
+(packet type 10, up to 13 per packet) in their own slot; the sender shows who heard it and
+resends an unacknowledged text up to `set retries` times (default 2) with the same sequence
+number, which receivers show only once. `@CALL text` is directed: only that node
+acknowledges. Talks to 0.14 and 0.13 (they ignore ACKs and may show a resent text twice);
+reflash every node to get acknowledgements from all of them.
 
 **0.14.0:** position reports (packet type 9): GPS or fixed position, sent at least every
 `set posint` seconds and sooner when moving, climbing or turning; `pos` command, distance in

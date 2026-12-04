@@ -9,6 +9,7 @@
 #include "timebase.h"
 #include "net.h"
 #include "pos.h"
+#include "msg.h"
 
 namespace app {
 
@@ -38,7 +39,7 @@ struct NodeStats {
 static NodeStats s_stats[256];
 static uint32_t s_rxByType[PKT_TYPE_COUNT];  // packets of this net received, by PktType
 
-static uint16_t nextSeq() { return __atomic_fetch_add(&s_seq, 1, __ATOMIC_RELAXED); }
+uint16_t nextSeq() { return __atomic_fetch_add(&s_seq, 1, __ATOMIC_RELAXED); }
 
 static void track(uint8_t src, uint16_t seq, float rssi, float snr) {
   NodeStats& n = s_stats[src];
@@ -96,7 +97,7 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
       text[k] = 0;
       for (size_t i = 0; i < k; i++)
         if (text[i] < 32 || text[i] > 126) text[i] = '?';
-      terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
+      if (msg::onText(h.src, h.seq, text)) terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
       break;
     }
     case PKT_TEST: {
@@ -173,6 +174,9 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
     case PKT_POS:
       pos::onPacket(h.src, p, plen, info.rssi, info.snr);
       break;
+    case PKT_ACK:
+      msg::onAck(h.src, p, plen);
+      break;
     default:
       break;
   }
@@ -208,6 +212,12 @@ static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_
     uint8_t call8[8] = {0};
     memcpy(call8, g_settings.name, strnlen(g_settings.name, 8));
     return buildPacket(PKT_ALIVE, 0, call8, sizeof(call8), buf, max);
+  }
+  // Acknowledgements for texts we heard go first: the sender is waiting.
+  {
+    uint8_t pl[msg::ACK_MAX_ENTRIES * 3];
+    size_t n = msg::takeAck(pl, sizeof(pl));
+    if (n) return buildPacket(PKT_ACK, 0, pl, n, buf, max);
   }
   if (s_testMode) return buildTest(buf, max, stampOffset);
   // Position report when one is due (also our keepalive and, on ham bands, ID).
@@ -263,13 +273,7 @@ bool canSend(const char*& why) {
   return false;
 }
 
-bool sendText(const char* text) {
-  size_t n = strlen(text);
-  if (n > PKT_TEXT_MAX) n = PKT_TEXT_MAX;
-  uint8_t buf[PKT_MAX_LEN];
-  size_t len = buildPacket(PKT_TEXT, nextSeq(), (const uint8_t*)text, n, buf, sizeof(buf));
-  return len && radio::send(buf, len);
-}
+bool sendText(const char* text, const char*& why) { return msg::send(text, why); }
 
 void loop() {
   static uint32_t lastIdWarn = 0;
@@ -341,7 +345,7 @@ void printStats(Print& out) {
   out.printf("radio: tx %lu, tx fail %lu, late %lu, overrun %lu, rx %lu, crc err %lu, queue full %lu, other nets %lu\r\n",
              (unsigned long)c.txOk, (unsigned long)c.txFail, (unsigned long)c.txLate, (unsigned long)c.txOverrun,
              (unsigned long)c.rxOk, (unsigned long)c.rxCrc, (unsigned long)c.queueFull, (unsigned long)s_foreignNet);
-  static const char* tn[] = {"?", "text", "test", "timebcn", "netbcn", "join", "dir", "alive", "voice", "pos"};
+  static const char* tn[] = {"?", "text", "test", "timebcn", "netbcn", "join", "dir", "alive", "voice", "pos", "ack"};
   out.print("by type:   ");
   for (int i = 1; i < (int)(sizeof(tn) / sizeof(tn[0])); i++) out.printf(" %s %lu/%lu", tn[i], (unsigned long)c.txByType[i], (unsigned long)s_rxByType[i]);
   out.print("  (tx/rx)\r\n");
@@ -408,6 +412,7 @@ void printStatus(Print& out) {
                g_settings.hop ? " (hop needs time mode bench, benchmaster or gps)" : "",
                bandIsHam(g_settings.band) ? "" : ", receive only on 915");
   }
+  msg::printStatus(out);
   out.printf("Test mode: %s\r\n", s_testMode ? "on" : "off");
   audio::printStatus(out);
   voice::printStatus(out);

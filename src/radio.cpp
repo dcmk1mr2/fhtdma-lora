@@ -2,6 +2,7 @@
 #include "voice.h"
 #include "config.h"
 #include "hopseq.h"
+#include "msg.h"
 #include "net.h"
 #include "packet.h"
 #include "settings.h"
@@ -144,6 +145,7 @@ static void startTx(TxItem& it) {
     digitalWrite(PIN_LED, LED_ON);
     uint8_t ty = it.len ? (it.buf[0] & 0x3F) : 0;
     s_counters.txByType[pktTypeIndex(ty)]++;
+    if (ty == PKT_TEXT && it.len >= PKT_HEADER_LEN) msg::onTxStart(ty, (uint16_t)(it.buf[4] | (it.buf[5] << 8)));
     if (g_settings.stationId == StationId::Lora && (ty == PKT_ALIVE || ty == PKT_TEST || ty == PKT_POS)) {
       s_lastIdMs = millis();
       s_txSinceId = false;

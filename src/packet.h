@@ -12,7 +12,7 @@
 #define PKT_VERSION 1
 
 enum PktType : uint8_t {
-  PKT_TEXT = 1,    // broadcast text message
+  PKT_TEXT = 1,    // text message ("@CALL ..." = directed), acknowledged with PKT_ACK
   PKT_TEST = 2,    // test-mode ping: int64 time stamp + filler to 48 bytes
   PKT_BEACON = 3,  // bench time beacon: int64 time stamp
   PKT_NET = 4,     // net manager beacon in slot 0: N, S0, slot map chunk, deputies, join ack
@@ -21,6 +21,7 @@ enum PktType : uint8_t {
   PKT_ALIVE = 7,   // keepalive / station ID: payload = 8-byte call sign
   PKT_VOICE = 8,   // Codec2 voice: header flags = mode<<4 | frames, payload = frames (floor mode)
   PKT_POS = 9,     // position report: 29 bytes of position + 8-byte call sign (pos.h)
+  PKT_ACK = 10,    // text acknowledgements: 1-13 x (source, seq LE) (msg.h)
 };
 #define PKT_TYPE_COUNT 16  // counters are kept for types 0..15
 inline uint8_t pktTypeIndex(uint8_t t) { return t < PKT_TYPE_COUNT ? t : 0; }

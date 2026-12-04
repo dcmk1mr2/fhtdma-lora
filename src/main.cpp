@@ -12,6 +12,7 @@
 #include "net.h"
 #include "pmu.h"
 #include "pos.h"
+#include "msg.h"
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
@@ -79,6 +80,7 @@ void loop() {
   net::loop();
   app::loop();
   pos::loop();
+  msg::loop();
   terminal::loop();
   display::loop();
   audio::loop();

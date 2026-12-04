@@ -81,6 +81,7 @@ static void help() {
       "  set idfreq <MHz>     CW/RTTY ID frequency, or 'default' (the fixed channel)\r\n"
       "  set posint <s>       position report at least every s seconds (10-3600, 0 = off)\r\n"
       "  set posecho <how>    received reports on the terminal: line | csv | off\r\n"
+      "  set retries <n>      resend an unacknowledged text up to n times (0-5, default 2)\r\n"
       "  set pos <lat> <lon> [alt_m]  fixed position (no GPS), or: set pos gps\r\n"
       "  pinscan              find which GPIO a signal (e.g. GPS TX) is wired to\r\n"
       "  reboot               restart the board\r\n"
@@ -117,6 +118,7 @@ static void showSettings() {
     Serial.print("  pos       from GPS\r\n");
   Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
+  Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
   Serial.printf("  stationid %s, idfreq %.3f MHz%s\r\n", stationIdName(g_settings.stationId), idFreqMHz(),
                 bandIsHam(g_settings.band) ? "" : " (amateur bands only)");
   Serial.printf("  gps       rx %d, tx %d, pps %d  (-1 = not wired)\r\n", g_settings.gpsRx, g_settings.gpsTx,
@@ -314,6 +316,13 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.posIntervalSec = (uint16_t)v;
+  } else if (!strcasecmp(key, "retries")) {
+    long v;
+    if (!parseNum(val, 0, 5, v)) {
+      Serial.print("retries must be 0-5\r\n");
+      return;
+    }
+    g_settings.textRetries = (uint8_t)v;
   } else if (!strcasecmp(key, "posecho")) {
     if (!strcasecmp(val, "off")) g_settings.posEcho = 0;
     else if (!strcasecmp(val, "line")) g_settings.posEcho = 1;
@@ -527,7 +536,8 @@ static void runCommand(char* line) {
     gps::printStatus(Serial);
   } else if (!strcasecmp(cmd, "text")) {
     s_mode = Mode::Text;
-    Serial.printf("Text mode. Messages go to all nodes in net %s (max %d chars). Type exit to leave.\r\n",
+    Serial.printf("Text mode. Messages go to all nodes in net %s (max %d chars); start with @CALL to address one node.\r\n"
+                  "Each text is acknowledged; you see who heard it. Type exit to leave.\r\n",
                   g_settings.call, PKT_TEXT_MAX);
   } else if (!strcasecmp(cmd, "test")) {
     if (a1 && !strcasecmp(a1, "on")) {
@@ -593,12 +603,11 @@ static void handleLine() {
       } else {
         if (s_len > PKT_TEXT_MAX) Serial.printf("(cut to %d chars)\r\n", PKT_TEXT_MAX);
       }
-      if (!*why && app::sendText(s_line)) {
-        char shown[PKT_TEXT_MAX + 1];
-        strlcpy(shown, s_line, sizeof(shown));
-        Serial.printf("[me] %s\r\n", shown);
-      } else if (!*why) {
-        Serial.print("(send queue full, try again)\r\n");
+      if (!*why) {
+        s_line[PKT_TEXT_MAX < s_len ? PKT_TEXT_MAX : s_len] = 0;
+        const char* err;
+        if (app::sendText(s_line, err)) Serial.printf("[me] %s\r\n", s_line);
+        else Serial.printf("(not sent: %s)\r\n", err);
       }
     }
   } else {

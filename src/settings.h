@@ -49,6 +49,7 @@ struct Settings {
   uint8_t posEcho;          // received reports on the terminal: 0 off, 1 line, 2 CSV
   bool posFixed;            // use the fixed position below instead of GPS
   int32_t posLatE7, posLonE7, posAltCm;
+  uint8_t textRetries;      // resend an unacknowledged text up to this many times (0-5)
 };
 
 extern Settings g_settings;
