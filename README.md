@@ -2,13 +2,13 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.21.0**.
+bench, from one board acting as time master. Current version: **0.21.1**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
 | Heltec WiFi LoRa 32 V3 / V3.2 (ESP32-S3) | SX1262 | `heltec_v3` (default; only board with audio/voice) |
 | LilyGO T3 LoRa32 V2.1_1.6 | SX1276 | `lora32_v21` |
-| LilyGO T-Beam v1.0/1.1/1.2 (built-in GPS) | SX1276 or SX1262 | `tbeam`, `tbeam_sx1262` |
+| LilyGO T-Beam v1.0/1.1/1.2 (built-in GPS) | SX1276 or SX1262 | `tbeam`, `tbeam_sx1262` (433 MHz: `tbeam_433`, `tbeam_sx1262_433`) |
 | Seeed XIAO ESP32-S3 + Wio-SX1262 | SX1262 | `xiao_s3_wio` |
 | Ebyte E22-400M22S on an ESP32 DevKitC | SX1262, 410-493 MHz | `e22_400m_esp32` (70 cm Part 97 only) |
 | Heltec WiFi LoRa 32 V2 | SX1276 | `heltec_v2` |
@@ -406,6 +406,21 @@ shield or LilyGO's label says which). Flash all T-Beams at once with
 At boot it prints `boot: pmu AXP192` (or AXP2101). "PMU not found" means the radio and
 GPS may be unpowered. No audio pins are assigned on the T-Beam yet, so voice is off.
 
+**433 MHz T-Beams** (70cm, Part 97): build `tbeam_433` (SX1276/SX1278 radio) or
+`tbeam_sx1262_433` (SX1262). Same pins; the build starts on `band 70cm` and refuses 915 and
+33cm, since the board's RF filter only passes 433 MHz. On each node:
+
+```
+set mycall <CALL>    your own call sign: no transmitting on 70cm without it
+set call <NETCALL>   net call sign, the same on every node of the net
+set time gps         (built-in GPS with PPS) or keep bench + one benchmaster
+set power 10         or what you need; 70cm is not limited to 15.247 power
+```
+
+70cm uses 10 channels (433.1-434.9 MHz, 200 kHz apart), CW/RTTY ID on 433.7 MHz, and no
+adaptive hop set (too few channels). All nodes of a 70cm net, including an E22 board, must
+be on 70cm. A 915 MHz T-Beam can't join it.
+
 ## Seeed XIAO ESP32-S3 + Wio-SX1262
 
 Build `xiao_s3_wio`. The terminal is the XIAO's own USB port. Radio pins are fixed by the
@@ -619,6 +634,9 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.21.1:** build envs `tbeam_433` and `tbeam_sx1262_433` for 433 MHz T-Beams (band locked
+to 70cm, like `e22_400m_esp32`). No firmware behaviour change.
 
 **0.21.0:** `set powersave on` for balloon and tracker nodes. The radio stands by in slots
 that don't matter (it keeps beacons, sync, one full frame in 8, and the ACK window after a
