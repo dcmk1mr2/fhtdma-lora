@@ -396,6 +396,16 @@ board (see Build and flash):
 
 `.\send_all.bat -File blocks.txt` (start with a `set block clear` line to replace the old list).
 
+Or with a PowerShell loop, one `send_all` run per line:
+
+```
+Get-Content blocks.txt | ForEach-Object { .\send_all.ps1 "set block $_" }
+```
+
+This needs a file of bare frequencies or ranges only (no comments, blank lines or other
+commands). Use `send_all.ps1` here: `send_all.bat` waits for a key press after every line.
+`-File` is quicker, since it opens each board once for the whole list.
+
 Blocks are saved. The manager leaves them out of the hop set, first, then adds busy
 channels from the survey up to the same limit of 31 in all (at least 96 channels stay, the
 915 rule needs 50). If the count doesn't split into three equal lanes, one or two more
