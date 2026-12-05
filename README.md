@@ -416,7 +416,41 @@ mode (no manager) every node applies its own blocks: set the same on all of them
 work with `set hopadapt off` too. The bench acquisition channel (`set ch`) can't be blocked.
 
 - **70cm:** blocking a frequency leaves out every logical channel on it; at most 2 of the 10
-  frequencies can be blocked.
+  frequencies can be blocked. See the 70cm example below.
+
+#### 70cm (433 MHz) example: San Francisco Bay Area
+
+The 10 hop channels are 433.1, 433.3 ... 434.9 MHz, each about 125 kHz wide. The NCPA
+Northern California 70cm band plan
+(https://ncpa.n0ary.org/assets/bandplan/overall_70_cm_band_plan.pdf) lists digital channels
+at 433.05, 433.15 and 433.25 (100 kHz), 433.33 (60 kHz), 20 kHz channels from 433.37 to
+433.59, and 434.85 and 434.95 (100 kHz). These overlap four of our channels:
+
+| Hop channel | Overlaps |
+|-------------|----------|
+| 433.1 | 433.05, 433.15 |
+| 433.3 | 433.25, 433.33 |
+| 433.5 | 20 kHz channels 433.45-433.55 |
+| 434.9 | 434.85, 434.95 |
+
+433.7 MHz (the CW/RTTY ID frequency, also a hop channel) falls in a gap in that plan,
+110 kHz above the 433.59 channel. Only 2 of the 10 frequencies can be blocked, so pick the
+two that matter most locally. Run the net for a while and see which of the four `scan`
+shows busy:
+
+```
+# blocks-bay70.txt: Bay Area 70cm, the two busiest of the four (check scan first)
+set block clear
+433.1
+434.9
+```
+
+The other two stay in the hop set and get listen before talk: a node holds its packet when
+the channel is busy. If that isn't enough, coordinate with NARCC (the Northern California
+frequency coordinator) before regular use, or move the whole plan with `CH70_BASE_MHZ` in
+`include/config.h` (all nodes must match). A plan with narrower or fewer channels would need
+a firmware change. Band plans differ by region, so check your own coordinator's plan; the
+listing above is what that PDF showed in December 2026 and may change.
 - **Orthogonal mode:** a blocked frequency is converted to this net's hop-code channel, and
   its slots stay silent instead of moving to another channel, so a net never lands on
   another net's channel. Each net loses about 1 slot in 127 per blocked channel. Set the
