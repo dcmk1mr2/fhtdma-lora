@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.22.0**.
+bench, from one board acting as time master. Current version: **0.22.1**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -546,6 +546,21 @@ mode works on 915 and 33cm (127 channels). On 70cm (10 channels) the group is ig
 adaptive hop set is off in orthogonal mode, since a substitute channel could land on another
 net's channel; listen before talk and the channel survey still work. `status` shows the group.
 
+### How many nodes and nets
+
+Part 97 sets no limit on the number of nodes or nets. The limits come from the firmware
+and the band:
+
+- **Per net:** up to 255 nodes. Each node gets one slot per frame, and a frame is N x 140 ms,
+  so 100 nodes means a 14 s frame (each node can send every 14 s) and 255 nodes a 36 s frame.
+- **Orthogonal nets (915 / 33cm):** up to 10 nets per area with no collisions between them,
+  so about 1,000 nodes at 100 per net, or about 2,500 at the 255 maximum.
+- **Independent nets:** no fixed limit. Two independent nets land on the same channel in
+  about 1 slot in 127, so each extra net nearby adds a little loss. With 10 busy nets in
+  range, a packet collides about 7% of the time (1 - (126/127)^9); with light traffic it is
+  far less, since an empty slot can't collide.
+- **70cm:** only 10 channels, so only a few nets per area, and no orthogonal mode.
+
 ## Terminal commands
 
 ```
@@ -684,6 +699,8 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.22.1:** README: node and net capacity (per net, orthogonal, independent, 70cm). No code change.
 
 **0.22.0:** orthogonal nets from the terminal: `set group <CALL>|off` and `set netnum 0-9`.
 Nets of one group hop from the group call, 12 channels apart, and never share a channel
