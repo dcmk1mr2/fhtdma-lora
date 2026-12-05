@@ -64,6 +64,8 @@ static void help() {
       "  audio micgain <dB>   mic gain before Codec2, -10 to 30 (saved, default 12)\r\n"
       "  set                  show all settings\r\n"
       "  set call <CALL>      net call sign (all nodes in a net must match)\r\n"
+      "  set group <CALL>|off orthogonal nets: shared group call seeds the hops (off = independent)\r\n"
+      "  set netnum <0-9>     orthogonal nets: this net's number in the group (each net its own)\r\n"
       "  set band <band>      915 (Part 15, default) | 33cm | 70cm (Part 97 amateur, needs mycall)\r\n"
       "  set mycall <CALL>    this node's own call sign, 1-8 chars, e.g. KD2ABC-7 (unique)\r\n"
       "  set netmode <mode>   managed (net manager assigns slots) | static (slot = id)\r\n"
@@ -109,6 +111,11 @@ static bool parseNum(const char* s, long lo, long hi, long& out) {
 static void showSettings() {
   bool stat = g_settings.netMode == NetMode::Static;
   Serial.printf("  call      %s\r\n", g_settings.call);
+  if (g_settings.hopGroup[0])
+    Serial.printf("  group     %s, netnum %u (orthogonal%s)\r\n", g_settings.hopGroup, g_settings.netNum,
+                  g_settings.band == Band::Ham70 ? "; ignored on 70cm" : "");
+  else
+    Serial.print("  group     off (independent hopping from the net call)\r\n");
   Serial.printf("  mycall    %s\r\n", g_settings.name);
   Serial.printf("  band      %s\r\n", bandName(g_settings.band));
   Serial.printf("  netmode   %s\r\n", stat ? "static" : "managed");
@@ -209,6 +216,32 @@ static void cmdSet(char* key, char* val, bool extra) {
     for (char* p = val; *p; p++) *p = toupper(*p);
     strlcpy(g_settings.call, val, sizeof(g_settings.call));
     recomputeNetTag();
+    rejoin = true;
+  } else if (!strcasecmp(key, "group")) {
+    if (!strcasecmp(val, "off")) {
+      g_settings.hopGroup[0] = 0;
+    } else {
+      size_t n = strlen(val);
+      if (n < 1 || n > 10) {
+        Serial.print("group call must be 1-10 characters, or off\r\n");
+        return;
+      }
+      for (char* p = val; *p; p++) *p = toupper(*p);
+      strlcpy(g_settings.hopGroup, val, sizeof(g_settings.hopGroup));
+    }
+    recomputeNetTag();
+    rejoin = true;
+    if (!g_settings.hopGroup[0]) Serial.printf("Independent hopping from the net call %s\r\n", g_settings.call);
+    else if (g_settings.band == Band::Ham70) Serial.print("70cm has only 10 channels: group is saved but ignored there\r\n");
+    else Serial.printf("Orthogonal: hops from group %s, net number %u (every node of this net needs the same group and netnum)\r\n",
+                       g_settings.hopGroup, g_settings.netNum);
+  } else if (!strcasecmp(key, "netnum")) {
+    long v;
+    if (!parseNum(val, 0, 9, v)) {
+      Serial.print("netnum must be 0-9 (each net of the group its own)\r\n");
+      return;
+    }
+    g_settings.netNum = (uint8_t)v;
     rejoin = true;
   } else if (!strcasecmp(key, "id")) {
     long v;

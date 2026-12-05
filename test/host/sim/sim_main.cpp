@@ -344,3 +344,4 @@ static ChanStat s_noStats[127];
 const ChanStat* channelStats() { return s_noStats; }
 void resetChannelStat(uint8_t) {}
 }
+bool orthMode() { return false; }

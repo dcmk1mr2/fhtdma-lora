@@ -99,6 +99,9 @@ void settingsLoad() {
   defaults();
   prefs.begin("fhtdma", true);
   prefs.getString("call", g_settings.call, sizeof(g_settings.call));
+  prefs.getString("hgrp", g_settings.hopGroup, sizeof(g_settings.hopGroup));
+  g_settings.netNum = prefs.getUChar("netn", 0);
+  if (g_settings.netNum > 9) g_settings.netNum = 0;
   if (g_settings.call[0] == 0) strlcpy(g_settings.call, "SF-HAB", sizeof(g_settings.call));
   g_settings.nodeId = prefs.getUChar("id", g_settings.nodeId);
   g_settings.channel = prefs.getUChar("ch", g_settings.channel);
@@ -175,6 +178,8 @@ void settingsLoad() {
 void settingsSave() {
   prefs.begin("fhtdma", false);
   prefs.putString("call", g_settings.call);
+  prefs.putString("hgrp", g_settings.hopGroup);
+  prefs.putUChar("netn", g_settings.netNum);
   prefs.putUChar("id", g_settings.nodeId);
   prefs.putUChar("ch", g_settings.channel);
   prefs.putChar("pwr", g_settings.powerDbm);
@@ -216,11 +221,16 @@ void settingsSave() {
 void recomputeNetTag() {
   uint8_t key[16];
   hopseq::keyFromCall(g_settings.call, key);  // SHA-256 of the upper-case call sign
-  s_netTag = key[0];
+  s_netTag = key[0];  // packets of other nets are ignored, in both modes
+  // Orthogonal mode: every net of the group hops from the group call's key,
+  // offset by 12 channels per net number, so they never share a channel.
+  if (orthMode()) hopseq::keyFromCall(g_settings.hopGroup, key);
   hopseq::setKey(key);
 }
 
 uint8_t netTag() { return s_netTag; }
+
+bool orthMode() { return g_settings.hopGroup[0] && g_settings.band != Band::Ham70; }
 
 const char* bandName(Band b) {
   switch (b) {

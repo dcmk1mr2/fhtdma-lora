@@ -407,7 +407,7 @@ static void runSlotted() {
     // every SYNC_PERIOD-th slot, plus the one slot per 127-slot epoch whose hop
     // channel is the fixed channel, where unsynced nodes are listening. A managed
     // net's beacon (position 0) keeps that one.
-    uint8_t hopCh = hopseq::channel(slot);
+    uint8_t hopCh = hopseq::channel(slot, orthMode() ? g_settings.netNum : 0);
     bool bench = g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::BenchMaster;
     bool benchSync = bench && (slot % SYNC_PERIOD == 0 ||
                                (hopCh == g_settings.channel && net::position(slot) != 0));

@@ -570,7 +570,8 @@ static void managerUpdateHopSet() {
   if (s_hsLastEvalMs && now - s_hsLastEvalMs < HS_EVAL_MS) return;
   s_hsLastEvalMs = now ? now : 1;
   uint8_t want[16] = {0};
-  if (g_settings.hopAdapt && g_settings.band != Band::Ham70) {
+  // Not in orthogonal mode: a substitute channel could land on another net's channel.
+  if (g_settings.hopAdapt && g_settings.band != Band::Ham70 && !orthMode()) {
     const radio::ChanStat* cs = radio::channelStats();
     int cand[127], nc = 0;
     for (int c = 0; c < 127; c++) {

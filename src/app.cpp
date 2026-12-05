@@ -371,7 +371,9 @@ void printStats(Print& out) {
 
 void printStatus(Print& out) {
   out.printf("Firmware:  %s\r\n", FW_VERSION);
-  out.printf("Net call:  %s (tag 0x%02X)\r\n", g_settings.call, netTag());
+  out.printf("Net call:  %s (tag 0x%02X)", g_settings.call, netTag());
+  if (orthMode()) out.printf(", orthogonal group %s net %u", g_settings.hopGroup, g_settings.netNum);
+  out.print("\r\n");
   if (g_settings.netMode == NetMode::Static) {
     out.printf("Node ID:   %u of N=%u (static slots), call %s", g_settings.nodeId, g_settings.slots, g_settings.name);
     if (g_settings.nodeId >= g_settings.slots) out.print("  ** id must be below N, this node never transmits **");

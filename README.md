@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.21.3**.
+bench, from one board acting as time master. Current version: **0.22.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -503,8 +503,7 @@ on, sync word 0x12).
 Part 97 doesn't say how separate nets coordinate their hopping, so both are allowed on
 33cm and 70cm: independent nets (each net's hop sequence seeded from its own net call, the
 firmware default) and orthogonal nets (nets sharing one seed, offset 12 channels apart so
-they never share a channel). Orthogonal mode is in the hop code (`hopseq::channel(slot, net)`)
-but has no terminal setting yet. The spread spectrum rules (47 CFR 97.305 for which bands
+they never share a channel). Orthogonal mode is set with `set group` and `set netnum` (0.22, below). The spread spectrum rules (47 CFR 97.305 for which bands
 allow SS, 97.311 for the conditions) are what apply. As we read them:
 
 - **Public documentation:** the technical characteristics, including how the hop sequence
@@ -528,6 +527,25 @@ Band cautions:
 
 Check the current rule text at ecfr.gov (47 CFR Part 97) before relying on this summary.
 
+### Orthogonal nets: `set group` and `set netnum` (0.22)
+
+Up to 10 nets in one area can hop from one shared group call and never land on the same
+channel: net k uses the group's channel plus 12 x k (nets at least 12 channels apart).
+On every node of each net:
+
+```
+set call <NETCALL>     still each net's own call: keeps the nets' packets apart
+set group <GROUPCALL>  the same on every node of every net in the group
+set netnum <0-9>       the same on every node of one net, different for each net
+set group off          back to independent hopping from the net call
+```
+
+All nets of a group must share one time source (GPS, or one bench master heard by all),
+otherwise their slots drift apart and the channel offset no longer protects them. Orthogonal
+mode works on 915 and 33cm (127 channels). On 70cm (10 channels) the group is ignored. The
+adaptive hop set is off in orthogonal mode, since a substitute channel could land on another
+net's channel; listen before talk and the channel survey still work. `status` shows the group.
+
 ## Terminal commands
 
 ```
@@ -550,6 +568,8 @@ audio meter on|off   print the mic level twice a second
 audio mic left|right I2S channel for the mic (L/R to GND = left)
 set                  show all current settings
 set call <CALL>      net call sign (all nodes in a net must match)
+set group <CALL>|off orthogonal nets: shared group call seeds the hops (default off)
+set netnum <0-9>     orthogonal nets: this net's number in the group
 set band <band>      915 (Part 15, default) | 33cm | 70cm (Part 97), reboot to apply
 set mycall <CALL>    this node's own call sign, 1-8 characters, unique on the net
 set netmode <mode>   managed (default) | static
@@ -664,6 +684,11 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.22.0:** orthogonal nets from the terminal: `set group <CALL>|off` and `set netnum 0-9`.
+Nets of one group hop from the group call, 12 channels apart, and never share a channel
+(915 and 33cm; ignored on 70cm). Adaptive hop set is off in this mode. Default is off
+(independent hopping), so 0.22 works with 0.21; all nodes of an orthogonal net need 0.22.
 
 **0.21.3:** README: Part 97 notes for independent and orthogonal nets (spread spectrum
 conditions, power, ID, encryption, band cautions). No firmware behaviour change.

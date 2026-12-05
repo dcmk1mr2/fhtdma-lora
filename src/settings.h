@@ -24,7 +24,9 @@ enum class Band : uint8_t {
 enum class StationId : uint8_t { Lora = 0, Cw = 1, Fsk = 2, Both = 3 };
 
 struct Settings {
-  char call[11];          // net call sign, seeds the hop sequence
+  char call[11];          // net call sign, seeds the hop sequence (independent mode)
+  char hopGroup[11];      // orthogonal mode: shared group call seeds the hops ("" = independent)
+  uint8_t netNum;         // orthogonal mode: this net's number in the group, 0-9 (12 channels apart)
   uint8_t nodeId;         // 0..N-1 (slot owner id)
   uint8_t channel;        // 0..126: channel when not hopping, and the bench sync channel
   uint16_t slots;         // N, slots per frame (2..256)
@@ -68,6 +70,8 @@ void settingsSave();
 // First byte of SHA-256(call sign). Packets from other nets are ignored.
 // Also loads the hop key (first 16 bytes of the same hash).
 uint8_t netTag();
+// Orthogonal nets: a group call is set and the band has 127 channels (not 70cm).
+bool orthMode();
 void recomputeNetTag();
 
 // Name of the board function using this GPIO, or nullptr if it is free for the GPS.
