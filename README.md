@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.21.1**.
+bench, from one board acting as time master. Current version: **0.21.2**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -528,7 +528,7 @@ set n <2-256>        starting N if this node starts the net (static mode: N for 
 set id <0..N-1>      static mode only: node ID = slot (unique per node)
 set hop on|off       TDMA + hopping (default on; needs bench or gps time)
 set ch <0-126>       fixed channel when hop is off (ham bands only); bench acquisition channel
-set power <dBm>      maximum TX power, 2-17 (SX1276) or 2-22 (SX1262), default 2
+set power <dBm>      maximum TX power, 2..17 (SX1276/78) or -9..22 (SX1262), default 2
 set interval <ms>    test ping interval when hop is off
 set time <mode>      bench (default) | benchmaster | gps | local (local: ham bands only)
 set gps <rx> [tx] [pps]  GPS pins on the ESP32 (reboot to apply)
@@ -634,6 +634,9 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.21.2:** `set power` accepts the SX1262's full range, -9 to +22 dBm (was 2 to 22), and
+adaptive power can go that low too. SX1276/78 boards stay at 2 to 17 dBm (PA_BOOST output).
 
 **0.21.1:** build envs `tbeam_433` and `tbeam_sx1262_433` for 433 MHz T-Beams (band locked
 to 70cm, like `e22_400m_esp32`). No firmware behaviour change.

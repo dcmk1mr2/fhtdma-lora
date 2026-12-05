@@ -155,7 +155,7 @@ void settingsLoad() {
 
   if (g_settings.channel >= CH_COUNT) g_settings.channel = CH_DEFAULT;
   if (g_settings.nodeId == 255) g_settings.nodeId = 1;
-  if (g_settings.powerDbm < 2 || g_settings.powerDbm > LORA_POWER_MAX) g_settings.powerDbm = LORA_POWER_DEFAULT;
+  if (g_settings.powerDbm < LORA_POWER_MIN || g_settings.powerDbm > LORA_POWER_MAX) g_settings.powerDbm = LORA_POWER_DEFAULT;
   if ((uint8_t)g_settings.timeMode > (uint8_t)TimeMode::Gps) g_settings.timeMode = TimeMode::Bench;
   if (g_settings.testIntervalMs < 200) g_settings.testIntervalMs = 1000;
   if (g_settings.slots < 2 || g_settings.slots > 256) g_settings.slots = 8;

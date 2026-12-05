@@ -180,8 +180,10 @@
 #define LORA_PREAMBLE      6
 #define LORA_POWER_DEFAULT 2        // dBm; keep low on a bench
 #ifdef RADIO_SX1262
+#define LORA_POWER_MIN     -9       // SX1262 range -9..+22 dBm
 #define LORA_POWER_MAX     22
 #else
+#define LORA_POWER_MIN     2        // SX1276/78 PA_BOOST pin (all supported boards): 2..17 dBm
 #define LORA_POWER_MAX     17
 #endif
 
@@ -211,4 +213,4 @@
 #define PKT_PAYLOAD_MAX 64
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
 
-#define FW_VERSION     "0.21.1"
+#define FW_VERSION     "0.21.2"

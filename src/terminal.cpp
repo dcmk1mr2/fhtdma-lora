@@ -72,7 +72,7 @@ static void help() {
       "  set id <0..N-1>      static mode only: node ID = slot (unique per node)\r\n"
       "  set hop on|off       TDMA + frequency hopping (needs bench or gps time)\r\n"
       "  set ch <0-126>       fixed channel when hop is off, and bench sync channel\r\n"
-      "  set power <dBm>      maximum TX power, 2-17 (SX1276) or 2-22 (SX1262)\r\n"
+      "  set power <dBm>      maximum TX power, 2..17 (SX1276) or -9..22 (SX1262)\r\n"
       "  set interval <ms>    test ping interval when hop is off (200-60000)\r\n"
       "  set time <mode>      local | bench | benchmaster | gps\r\n"
       "  set gps <rx> [tx] [pps]  GPS pins (rx = pin wired to GPS TX); reboot to apply\r\n"
@@ -283,8 +283,13 @@ static void cmdSet(char* key, char* val, bool extra) {
     g_settings.channel = (uint8_t)v;
   } else if (!strcasecmp(key, "power")) {
     long v;
-    if (!parseNum(val, 2, LORA_POWER_MAX, v) || !radio::setPower((int8_t)v)) {
-      Serial.printf("power must be 2-%d dBm\r\n", LORA_POWER_MAX);
+    if (!parseNum(val, LORA_POWER_MIN, LORA_POWER_MAX, v) || !radio::setPower((int8_t)v)) {
+      Serial.printf("power must be %d to %d dBm on this radio (%s)\r\n", LORA_POWER_MIN, LORA_POWER_MAX,
+#ifdef RADIO_SX1262
+                    "SX1262");
+#else
+                    "SX1276/78: its PA_BOOST output can't go below 2 dBm");
+#endif
       return;
     }
     g_settings.powerDbm = (int8_t)v;

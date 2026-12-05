@@ -720,7 +720,7 @@ bool setSpreadingFactor(uint8_t sf) {
 }
 
 bool setPower(int8_t dbm) {
-  if (dbm < 2 || dbm > LORA_POWER_MAX) return false;
+  if (dbm < LORA_POWER_MIN || dbm > LORA_POWER_MAX) return false;
   s_pendingPower = dbm;
   return true;
 }

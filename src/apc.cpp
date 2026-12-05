@@ -12,7 +12,7 @@ namespace apc {
 static float sensitivity(uint8_t sf) { return sf >= 7 ? -123.0f : sf == 6 ? -120.0f : -117.0f; }
 static const uint32_t KEEP_MS = 10UL * 60 * 1000;  // forget nodes not heard for 10 minutes
 static const uint32_t STEP_DOWN_MS = 30000;
-static const int8_t MIN_DBM = 2;                   // lowest `set power` accepts
+static const int8_t MIN_DBM = LORA_POWER_MIN;      // lowest the radio can do
 
 struct Link {
   float lossDb;     // path loss estimate, smoothed
