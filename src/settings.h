@@ -58,6 +58,7 @@ struct Settings {
   uint8_t apcMarginDb;      // adaptive power: dB above sensitivity at the farthest node
   bool powerSave;         // balloon / tracker: radio listens only when needed, CPU 80 MHz, display off
   uint8_t sf;               // spreading factor, 7 (default) or 6 / 5 (SX1262 only, every node the same)
+  uint8_t blockMask[16];    // channels blocked by hand (known transmitters), bit c of byte c/8
   bool hopAdapt;            // manager skips busy channels in the hop set
   uint8_t hopBusyPct;       // a channel busy this % of quiet slots gets skipped
 };

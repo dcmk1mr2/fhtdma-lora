@@ -45,7 +45,9 @@ uint8_t channel(int64_t slot, uint8_t net = 0);
 // a pending mask become current. Refused: more than MAX_SKIP bits, or a count
 // leaving allowed channels not a multiple of 3 (use 1, 4, 7 ... 31): equal lanes.
 // The mask takes effect at the first epoch boundary at or after fromSlot.
-bool setSkip(const uint8_t mask[16], int64_t fromSlot, int64_t nowSlot);
+// substitute = false: skipped slots stay silent instead of moving to another
+// channel (orthogonal nets, where a substitute could hit another net); any count.
+bool setSkip(const uint8_t mask[16], int64_t fromSlot, int64_t nowSlot, bool substitute = true);
 bool txAllowed(int64_t slot);  // false: skipped slot without a safe substitute, stay silent
 int skipCount(const uint8_t mask[16]);
 

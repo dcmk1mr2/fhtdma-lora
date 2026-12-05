@@ -129,11 +129,12 @@ struct MaskState {
   int64_t curFromEpoch;   // epoch where cur took effect
   uint8_t next[16];
   int64_t nextFromEpoch;  // -1 = nothing pending
+  bool curSub, nextSub;   // false: skipped slots stay silent (orthogonal nets)
 };
-static MaskState s_newMask = {{0}, -1000, {0}, -1};
+static MaskState s_newMask = {{0}, -1000, {0}, -1, true, true};
 static volatile uint32_t s_maskGen = 0;
 static uint32_t s_usedMaskGen = 0;
-static MaskState s_mask = {{0}, -1000, {0}, -1};
+static MaskState s_mask = {{0}, -1000, {0}, -1, true, true};
 
 int skipCount(const uint8_t mask[16]) {
   int n = 0;
@@ -141,27 +142,30 @@ int skipCount(const uint8_t mask[16]) {
   return n;
 }
 
-bool setSkip(const uint8_t mask[16], int64_t fromSlot, int64_t nowSlot) {
+bool setSkip(const uint8_t mask[16], int64_t fromSlot, int64_t nowSlot, bool substitute) {
   uint8_t m[16];
   memcpy(m, mask, 16);
   m[15] &= 0x7F;  // channel 127 doesn't exist
   int x = skipCount(m);
-  if (x > MAX_SKIP || (x && (M - x) % 3)) return false;  // three equal lanes
+  if (x > MAX_SKIP || (substitute && x && (M - x) % 3)) return false;  // three equal lanes
   int64_t fromEpoch = fromSlot <= 0 ? -1000 : (fromSlot + M - 1) / M;  // next epoch boundary
   int64_t nowEpoch = nowSlot / M;
   KEY_LOCK();
   MaskState& ms = s_newMask;
   if (ms.nextFromEpoch >= 0 && nowEpoch >= ms.nextFromEpoch) {  // pending one is in effect by now
     memcpy(ms.cur, ms.next, 16);
+    ms.curSub = ms.nextSub;
     ms.curFromEpoch = ms.nextFromEpoch;
     ms.nextFromEpoch = -1;
   }
   if (fromEpoch <= nowEpoch) {
     memcpy(ms.cur, m, 16);
+    ms.curSub = substitute;
     ms.curFromEpoch = fromEpoch;
     ms.nextFromEpoch = -1;
   } else {
     memcpy(ms.next, m, 16);
+    ms.nextSub = substitute;
     ms.nextFromEpoch = fromEpoch;
   }
   s_maskGen = s_maskGen + 1;
@@ -188,12 +192,15 @@ static uint8_t s_invE[5][M];   // inverse: position of each channel
 static void buildSub(int64_t e) {
   const uint8_t* mask;
   int64_t since;
+  bool subst;
   if (s_mask.nextFromEpoch >= 0 && e >= s_mask.nextFromEpoch) {
     mask = s_mask.next;
     since = e - s_mask.nextFromEpoch;
+    subst = s_mask.nextSub;
   } else {
     mask = s_mask.cur;
     since = e - s_mask.curFromEpoch;
+    subst = s_mask.curSub;
   }
   int x = skipCount(mask);
   for (int k = 0; k < 5; k++) {
@@ -204,7 +211,7 @@ static void buildSub(int64_t e) {
   memcpy(s_perm, s_permE[2], M);
   s_cachedEpoch = e;
   for (int i = 0; i < M; i++) s_sub[i] = bit(mask, s_perm[i]) ? SUB_NONE : SUB_NATIVE;
-  if (x == 0 || since < 2) return;
+  if (x == 0 || since < 2 || !subst) return;
   // Eligible channels: allowed, lane e mod 3.
   uint8_t elig[M];
   int ne = 0, idx = 0;

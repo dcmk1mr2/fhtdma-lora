@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.22.1**.
+bench, from one board acting as time master. Current version: **0.23.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -321,6 +321,35 @@ How it stays inside Part 15.247:
 - A slot with no safe substitute stays silent. So does every skipped slot in the first two
   epochs (about 36 s) after a change. That is about 0.02% of slots in steady state.
 
+### Blocking known transmitters (0.23)
+
+To keep the net off the frequency of a known transmitter (a repeater, a pager, a link),
+block it by hand:
+
+```
+set block 927.5            the channel(s) a 125 kHz signal at 927.5 MHz would overlap
+set block 903.0-903.6      every channel overlapping that range
+set unblock 903.4          put one back
+set block clear            none blocked
+set                        lists the blocked frequencies
+```
+
+Blocks are saved. The manager leaves them out of the hop set, first, then adds busy
+channels from the survey up to the same limit of 31 in all (at least 96 channels stay, the
+915 rule needs 50). If the count doesn't split into three equal lanes, one or two more
+channels are left out with them. Blocks spread to the whole net in the beacon like the
+busy-channel set and take effect a few frames later; a member's own `set block` only counts
+if it becomes manager, so set the same blocks on the manager and its deputies. In static
+mode (no manager) every node applies its own blocks: set the same on all of them. Blocks
+work with `set hopadapt off` too. The bench acquisition channel (`set ch`) can't be blocked.
+
+- **70cm:** blocking a frequency leaves out every logical channel on it; at most 2 of the 10
+  frequencies can be blocked.
+- **Orthogonal mode:** a blocked frequency is converted to this net's hop-code channel, and
+  its slots stay silent instead of moving to another channel, so a net never lands on
+  another net's channel. Each net loses about 1 slot in 127 per blocked channel. Set the
+  same blocks on every net of the group: each net then avoids the transmitter.
+
 Since allowed channels keep their slots, a node that hasn't heard the set yet still meets
 the net in most slots and picks the set up from the next beacon. **Every node in a net
 should run 0.19 once a hop set is active.** Older nodes still hop over all 127 channels and
@@ -609,6 +638,8 @@ set lbt <dBm>|off    listen before talk threshold, -120..-40 (default -90)
 set apc on|off       adaptive TX power, never above set power (default on)
 set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off
 set sf 7|6|5         spreading factor, the same on every node (6/5: SX1262 boards only)
+set block <MHz>[-<MHz>]  leave a known transmitter's channels out of the hop set (clear = none)
+set unblock <MHz>[-<MHz>]  put them back
 set hopadapt on|off  manager skips busy channels in the hop set (default on)
 set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)
 set apcmargin <dB>   adaptive power margin above sensitivity, 5-40 (default 15)
@@ -699,6 +730,12 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.23.0:** `set block <MHz>[-<MHz>]`, `set unblock`, `set block clear`: hand blocklist for known
+transmitters. The manager leaves blocked channels out of the hop set before busy ones (31 in all
+at most) and sends the set in the beacon; static nodes apply their own. Works on 70cm (2 of 10
+frequencies) and in orthogonal mode (blocked slots stay silent). Nets using blocks need 0.23 on
+every node.
 
 **0.22.1:** README: node and net capacity (per net, orthogonal, independent, 70cm). No code change.
 

@@ -5,6 +5,7 @@
 #include "config.h"
 #include "gps.h"
 #include "net.h"
+#include "hopseq.h"
 #include "radio.h"
 #include "settings.h"
 #include "pos.h"
@@ -89,6 +90,8 @@ static void help() {
       "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
       "  set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off\r\n"
       "  set sf 7|6|5         spreading factor, same on every node (6/5: SX1262 only, shorter range)\r\n"
+      "  set block <MHz>[-<MHz>]  leave channels of a known transmitter out of the hop set (clear = none)\r\n"
+      "  set unblock <MHz>[-<MHz>]  put them back\r\n"
       "  set hopadapt on|off  manager skips busy channels in the hop set (default on)\r\n"
       "  set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)\r\n"
       "  set lbt <dBm>|off    listen before talk: skip own slot if the channel is above dBm (default -90)\r\n"
@@ -106,6 +109,22 @@ static bool parseNum(const char* s, long lo, long hi, long& out) {
   if (end == s || *end != 0 || v < lo || v > hi) return false;
   out = v;
   return true;
+}
+
+// Blocked channels as frequencies (70cm: each frequency once).
+static void printBlocks() {
+  Serial.print("  block    ");
+  bool seen[CH_COUNT] = {};
+  int shown = 0;
+  for (int c = 0; c < CH_COUNT; c++) {
+    if (!((g_settings.blockMask[c >> 3] >> (c & 7)) & 1)) continue;
+    int f = g_settings.band == Band::Ham70 ? c % CH70_COUNT : c;
+    if (seen[f]) continue;
+    seen[f] = true;
+    Serial.printf(" %.1f", radio::channelMHz((uint8_t)c));
+    shown++;
+  }
+  Serial.print(shown ? " MHz (left out of the hop set by the manager)\r\n" : " none\r\n");
 }
 
 static void showSettings() {
@@ -137,6 +156,7 @@ static void showSettings() {
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
   Serial.printf("  sf        %u, powersave %s\r\n", g_settings.sf, g_settings.powerSave ? "on" : "off");
+  printBlocks();
   Serial.printf("  hopadapt  %s, hopbusy %u%%\r\n", g_settings.hopAdapt ? "on" : "off", g_settings.hopBusyPct);
   if (g_settings.lbtDbm) Serial.printf("  lbt       %d dBm, survey %s\r\n", g_settings.lbtDbm, g_settings.survey ? "on" : "off");
   else Serial.printf("  lbt       off, survey %s\r\n", g_settings.survey ? "on" : "off");
@@ -405,6 +425,43 @@ static void cmdSet(char* key, char* val, bool extra) {
     g_settings.sf = (uint8_t)v;
     Serial.printf("SF%u: every node in net %s must use the same (set sf %u on each). %s\r\n", g_settings.sf, g_settings.call,
                   g_settings.sf, g_settings.sf < 7 ? "Shorter airtime, about 3 dB less range per step; SX1276 boards can't join." : "");
+  } else if (!strcasecmp(key, "block") || !strcasecmp(key, "unblock")) {
+    bool add = !strcasecmp(key, "block");
+    if (add && !strcasecmp(val, "clear")) {
+      memset(g_settings.blockMask, 0, sizeof(g_settings.blockMask));
+      Serial.print("No channels blocked.\r\n");
+    } else {
+      // <MHz> or <MHz>-<MHz>: every channel whose 125 kHz signal overlaps it.
+      char* dash = strchr(val + 1, '-');
+      float lo = atof(val), hi = dash ? atof(dash + 1) : lo;
+      if (hi < lo) { float t = lo; lo = hi; hi = t; }
+      uint8_t m[16];
+      memcpy(m, g_settings.blockMask, 16);
+      int hit = 0;
+      for (int c = 0; c < CH_COUNT; c++) {
+        float f = radio::channelMHz((uint8_t)c);
+        if (f + 0.0625f <= lo || f - 0.0625f >= hi) continue;
+        if (c == g_settings.channel && add) continue;  // the bench acquisition channel stays
+        if (add) m[c >> 3] |= (uint8_t)(1 << (c & 7));
+        else m[c >> 3] &= (uint8_t)~(1 << (c & 7));
+        hit++;
+      }
+      if (!hit) {
+        Serial.printf("usage: set %s <MHz>[-<MHz>] (no %s channel there)%s\r\n", key, bandName(g_settings.band),
+                      add ? ", or set block clear" : "");
+        return;
+      }
+      int n = 0;
+      for (int c = 0; c < CH_COUNT; c++) n += (m[c >> 3] >> (c & 7)) & 1;
+      if (n > hopseq::MAX_SKIP) {
+        Serial.printf("too many: at most %d hop channels can be left out (keeps 96, Part 15.247 needs 50)%s\r\n", hopseq::MAX_SKIP,
+                      g_settings.band == Band::Ham70 ? "; on 70cm that is 2 of the 10 frequencies" : "");
+        return;
+      }
+      memcpy(g_settings.blockMask, m, 16);
+    }
+    net::blockChanged();
+    printBlocks();
   } else if (!strcasecmp(key, "hopadapt")) {
     if (!strcasecmp(val, "on")) g_settings.hopAdapt = true;
     else if (!strcasecmp(val, "off")) g_settings.hopAdapt = false;

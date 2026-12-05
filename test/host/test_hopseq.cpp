@@ -115,6 +115,24 @@ done:
     hopseq::setSkip(none, 0, base + 2000);
   }
 
+  // Orthogonal-mode blocks: no substitutes, any count; blocked slots silent, the rest unchanged.
+  {
+    uint8_t mask[16] = {};
+    for (int c : {10, 11, 40, 90, 91}) mask[c >> 3] |= 1 << (c & 7);
+    CHECK(hopseq::setSkip(mask, 0, base, false), "5 blocked without substitutes refused");
+    int bad = 0, silentOk = 0;
+    for (int64_t s = 254; s < 20000; s++) {
+      uint8_t c = hopseq::channel(base + s);
+      bool tx = hopseq::txAllowed(base + s);
+      bool blocked = (mask[ch[s] >> 3] >> (ch[s] & 7)) & 1;
+      if (blocked) { if (tx) bad++; else silentOk++; }
+      else if (!tx || c != ch[s]) bad++;
+    }
+    CHECK(bad == 0 && silentOk > 0, "orth blocks: %d wrong slots", bad);
+    uint8_t none[16] = {};
+    hopseq::setSkip(none, 0, base);
+  }
+
   printf("worst dwell in 20 s: %d ms; channel use %ld..%ld per 1e6 slots\n", worst * 1262 / 10, mn, mx);
   printf("first 10 channels for W6MRR from slot %lld:", (long long)base);
   for (int i = 0; i < 10; i++) printf(" %d", ch[i]);

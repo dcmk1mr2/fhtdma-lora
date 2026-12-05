@@ -336,7 +336,7 @@ namespace apc { int8_t nowDbm() { return 2; } }
 #include "../../../src/hopseq.h"
 #include "../../../src/radio.h"
 namespace hopseq {
-bool setSkip(const uint8_t*, int64_t, int64_t) { return true; }
+bool setSkip(const uint8_t*, int64_t, int64_t, bool) { return true; }
 int skipCount(const uint8_t m[16]) { int n = 0; for (int c = 0; c < 127; c++) n += (m[c >> 3] >> (c & 7)) & 1; return n; }
 }
 namespace radio {

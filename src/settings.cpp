@@ -136,6 +136,7 @@ void settingsLoad() {
   g_settings.apcMarginDb = prefs.getUChar("apcm", g_settings.apcMarginDb);
   if (g_settings.apcMarginDb < 5 || g_settings.apcMarginDb > 40) g_settings.apcMarginDb = 15;
   g_settings.hopAdapt = prefs.getBool("hopad", g_settings.hopAdapt);
+  prefs.getBytes("block", g_settings.blockMask, sizeof(g_settings.blockMask));
   g_settings.sf = prefs.getUChar("sf", g_settings.sf);
   g_settings.powerSave = prefs.getBool("psave", g_settings.powerSave);
 #ifdef RADIO_SX1262
@@ -208,6 +209,7 @@ void settingsSave() {
   prefs.putBool("apc", g_settings.apc);
   prefs.putUChar("apcm", g_settings.apcMarginDb);
   prefs.putBool("hopad", g_settings.hopAdapt);
+  prefs.putBytes("block", g_settings.blockMask, sizeof(g_settings.blockMask));
   prefs.putUChar("sf", g_settings.sf);
   prefs.putBool("psave", g_settings.powerSave);
   prefs.putUChar("hopbusy", g_settings.hopBusyPct);

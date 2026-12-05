@@ -152,6 +152,7 @@ static int64_t nowSlot();
 static void hopSetClear() {
   uint8_t none[16] = {0};
   s_hsVer = 0;
+  s_hsLastEvalMs = 0;  // a new manager builds its set (blocks) right away
   memset(s_hsMask, 0, sizeof(s_hsMask));
   memset(s_hsSkipMs, 0, sizeof(s_hsSkipMs));
   s_hsFrom = 0;
@@ -565,48 +566,97 @@ static void managerSendDirectory() {
 // Manager: skip channels the survey finds busy (radio.cpp), so the whole net
 // hops around them. Changes take effect a few frames later, at an epoch
 // boundary, so every member has heard the new set in a beacon first.
-static void managerUpdateHopSet() {
+static inline bool mbit(const uint8_t* m, int c) { return (m[c >> 3] >> (c & 7)) & 1; }
+
+// Hand-blocked channels (`set block`) as hop-code channels. In orthogonal mode
+// net k's channel is the hop code's plus 12 k, so shift back.
+static int blockedBase(uint8_t* want) {
+  int n = 0;
+  int shift = orthMode() ? hopseq::NET_SPACING * g_settings.netNum : 0;
+  for (int c = 0; c < 127; c++) {
+    if (!mbit(g_settings.blockMask, c) || c == g_settings.channel) continue;  // acquisition channel stays
+    int b = ((c - shift) % 127 + 127) % 127;
+    if (!mbit(want, b)) { want[b >> 3] |= (uint8_t)(1 << (b & 7)); n++; }
+  }
+  return n;
+}
+
+static bool hopSetChanged = false;
+void blockChanged() { s_hsLastEvalMs = 0; hopSetChanged = true; }
+
+// The mask this node would use: blocks first, then (manager, 915/33cm,
+// independent mode) busy channels. Returns the skipped count.
+static int wantedMask(uint8_t* want, bool withBusy) {
+  memset(want, 0, 16);
   uint32_t now = millis();
-  if (s_hsLastEvalMs && now - s_hsLastEvalMs < HS_EVAL_MS) return;
-  s_hsLastEvalMs = now ? now : 1;
-  uint8_t want[16] = {0};
-  // Not in orthogonal mode: a substitute channel could land on another net's channel.
-  if (g_settings.hopAdapt && g_settings.band != Band::Ham70 && !orthMode()) {
+  int nb = blockedBase(want);
+  bool subst = !orthMode();
+  // Busy channels: not in orthogonal mode (a substitute could land on another net's channel).
+  if (withBusy && g_settings.hopAdapt && g_settings.band != Band::Ham70 && subst) {
     const radio::ChanStat* cs = radio::channelStats();
     int cand[127], nc = 0;
     for (int c = 0; c < 127; c++) {
-      if (c == g_settings.channel) continue;  // bench acquisition channel always stays
+      if (c == g_settings.channel || mbit(want, c)) continue;
       if (s_hsSkipMs[c]) {
         if (now - s_hsSkipMs[c] < HS_REPROBE_MS) { cand[nc++] = c; continue; }
-        s_hsSkipMs[c] = 0;  // give it another chance: measure it afresh
+        s_hsSkipMs[c] = 0;
         radio::resetChannelStat((uint8_t)c);
         continue;
       }
       if (cs[c].slots >= HS_MIN_SLOTS && 100u * cs[c].busy >= (uint32_t)g_settings.hopBusyPct * cs[c].slots) cand[nc++] = c;
     }
-    // Busiest first; keep at most MAX_SKIP and a count of 1, 4, 7 ... (equal lanes).
     auto pct = [&](int c) { return cs[c].slots ? (float)cs[c].busy / cs[c].slots : 1.0f; };
     for (int i = 1; i < nc; i++)
       for (int j = i; j > 0 && pct(cand[j]) > pct(cand[j - 1]); j--) {
         int t = cand[j]; cand[j] = cand[j - 1]; cand[j - 1] = t;
       }
-    if (nc > hopseq::MAX_SKIP) nc = hopseq::MAX_SKIP;
-    while (nc > 0 && (127 - nc) % 3) nc--;
+    if (nc > hopseq::MAX_SKIP - nb) nc = hopseq::MAX_SKIP - nb;
+    while (nc > 0 && (127 - nb - nc) % 3) nc--;
     for (int i = 0; i < nc; i++) want[cand[i] >> 3] |= (uint8_t)(1 << (cand[i] & 7));
+    nb += nc;
   }
+  // Substitutes need 1, 4, 7 ... skipped (equal lanes): pad with the next channels.
+  for (int c = 0; subst && nb && (127 - nb) % 3 && c < 127; c++)
+    if (!mbit(want, c) && c != g_settings.channel) { want[c >> 3] |= (uint8_t)(1 << (c & 7)); nb++; }
+  return nb;
+}
+
+// Static mode has no manager: every node applies its own blocks (all nodes of
+// the net must set the same ones).
+static void staticApplyBlocks() {
+  if (!hopSetChanged && s_hsVer) return;
+  hopSetChanged = false;
+  uint8_t want[16];
+  wantedMask(want, false);
+  if (!memcmp(want, s_hsMask, 16) && s_hsVer) return;
+  if (hopseq::setSkip(want, 0, nowSlot(), !orthMode())) {
+    memcpy(s_hsMask, want, 16);
+    s_hsVer = 1;
+  }
+}
+
+static void managerUpdateHopSet() {
+  uint32_t now = millis();
+  if (s_hsLastEvalMs && now - s_hsLastEvalMs < HS_EVAL_MS) return;
+  s_hsLastEvalMs = now ? now : 1;
+  hopSetChanged = false;
+  uint8_t want[16];
+  wantedMask(want, true);
   if (!memcmp(want, s_hsMask, 16)) return;
   int64_t s = nowSlot();
   int64_t from = s + 3 * (int64_t)s_sch.n + 8;
-  if (!hopseq::setSkip(want, from, s)) return;
+  if (!hopseq::setSkip(want, from, s, !orthMode())) return;
+  uint8_t blocked[16] = {0};
+  blockedBase(blocked);
   for (int c = 0; c < 127; c++) {
-    bool sk = (want[c >> 3] >> (c & 7)) & 1;
+    bool sk = mbit(want, c) && !mbit(blocked, c);  // busy-skip timer only for channels not blocked by hand
     if (sk && !s_hsSkipMs[c]) s_hsSkipMs[c] = now ? now : 1;
     if (!sk) s_hsSkipMs[c] = 0;
   }
   memcpy(s_hsMask, want, 16);
   s_hsFrom = from;
   s_hsVer = (uint8_t)(s_hsVer == 255 ? 1 : s_hsVer + 1);
-  terminal::printAsync("* Hop set v%u: skipping %d busy channel%s from slot %lld (scan for details)", s_hsVer,
+  terminal::printAsync("* Hop set v%u: skipping %d channel%s (blocked or busy) from slot %lld (scan for details)", s_hsVer,
                        hopseq::skipCount(want), hopseq::skipCount(want) == 1 ? "" : "s", (long long)from);
 }
 
@@ -784,7 +834,7 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
   if (plen >= B_LEN3 && p[B_HSVER]) {
     if (p[B_HSVER] != s_hsVer) {
       int64_t from = fromLow32(get32(p + B_HSFROM), ref);
-      if (hopseq::setSkip(p + B_HSMASK, from, nowSlot())) {
+      if (hopseq::setSkip(p + B_HSMASK, from, nowSlot(), !orthMode())) {
         s_hsVer = p[B_HSVER];
         memcpy(s_hsMask, p + B_HSMASK, 16);
         s_hsFrom = from;
@@ -927,6 +977,7 @@ void loop() {
       portEXIT_CRITICAL(&s_mux);
       setRole(Role::Static);
     }
+    staticApplyBlocks();
     return;
   }
   if (s_role == Role::Static || s_role == Role::Off) {
@@ -1153,10 +1204,13 @@ void printHopSet(Print& out) {
                g_settings.hopAdapt ? (s_role == Role::Manager ? " (adaptive: none busy enough to skip)" : "") : " (adaptive off)");
     return;
   }
-  out.printf("Hop set:   v%u, %d channels skipped from slot %lld:", s_hsVer, k, (long long)s_hsFrom);
+  out.printf("Hop set:   v%u, %d channels skipped from slot %lld%s:", s_hsVer, k, (long long)s_hsFrom,
+             orthMode() ? " (hop-code numbers, before the net offset; those slots stay silent)" : "");
   for (int c = 0; c < 127; c++)
     if ((s_hsMask[c >> 3] >> (c & 7)) & 1) out.printf(" %d", c);
   out.print("\r\n");
+  if (s_role == Role::Member || s_role == Role::Joining)
+    out.print("           (set by the manager; this node's own set block applies only if it becomes manager)\r\n");
 }
 
 void printStatus(Print& out) {
