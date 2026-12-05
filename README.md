@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.23.0**.
+bench, from one board acting as time master. Current version: **0.23.1**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -19,11 +19,48 @@ slots, bench time, CW/RTTY station ID and voice (voice quality still poor, waiti
 audio hardware). The other boards' builds are compile-checked only.
 Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
+**Contents:** Quick start · How it works · Build and flash · Wiring (Heltec V3 pins, GPS,
+audio) · Using the net (voice, position reports, texts, busy channels and blocks, power,
+power save) · Other boards (T-Beam, XIAO, E22) · Amateur bands and Part 97 (orthogonal
+nets, capacity) · Terminal commands · Bench test · GPS time · Code layout · Version history
+
+## Quick start
+
+1. **Flash** every board with its env (`.\upload_all.bat`, or `-Env tbeam` etc. for other
+   boards; see Build and flash).
+2. **Per node**, one board at a time (PuTTY or `pio device monitor`):
+   `set mycall <CALL>`, a call sign unique on the net. On the amateur bands nothing
+   transmits without it.
+3. **Same on every node**, easiest with `send_all.bat` or a settings file
+   (`send_all.bat -File net.txt`):
+   - `set call <NETCALL>`: the net call seeds the hop sequence.
+   - `set band 915|33cm|70cm`, then `reboot`.
+   - Time: `set time gps` on boards with PPS. On a bench, keep `bench` and make exactly
+     one board `set time benchmaster`.
+   - `set power <dBm>`, the maximum. Adaptive power keeps it lower when it can.
+   - Only if you use them: `set sf`, `set group` / `set netmode static`, `set block ...`.
+4. **Check:** after about 30 s `status` shows "synced" and a net role, and `who` lists the
+   net. Then `text` sends messages, `pos` shows positions, `scan` shows busy channels.
+5. **Optional per node:** `set pos <lat> <lon>` (no GPS), `set powersave on` (trackers),
+   `set voice off` (no audio hardware).
+
+An example `net.txt` for `send_all.bat -File` (one command per line, `#` starts a comment):
+
+```
+# net settings for the bench
+set call W6MRR
+set band 33cm
+set time bench
+set power 2
+903.0-903.6      # a bare frequency or range is sent as "set block ..."
+```
+
 ## How it works
 
 - **TDMA:** slot T = 140 ms, guard G = 5 ms (TX starts 2.5 ms into the slot), N slots per
   frame (default 8, up to 256). Text packets are 48 bytes (95.5 ms at SF7/125 kHz, 42
-  characters); voice packets are up to 70 bytes (126 ms).
+  characters each; longer texts up to 200 characters go as several); voice packets are up
+  to 70 bytes (126 ms).
 - **Hopping:** every slot on a new channel, in an order seeded by the net call sign
   (`set call`, same on every node). 127 channels on 902.3-927.5 MHz; on 70 cm, 10
   channels on 433.1-434.9 MHz. Worst-case dwell is 378 ms per 20 s on one channel (Part
@@ -40,6 +77,13 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
   `set mycall`; identifies by CW and RTTY on a fixed frequency).
 - **Position reports:** each node sends its GPS position (or a fixed one) in its own slot,
   more often when it moves or climbs; `pos` lists everyone's position, distance and bearing.
+- **Texts:** acknowledged by the nodes that hear them and resent if nobody does; `@CALL`
+  addresses one node; up to 200 characters.
+- **Channels:** every node measures idle channels (`scan`) and holds a packet if its slot's
+  channel is busy. The manager leaves busy and hand-blocked channels (`set block`) out of
+  the hop set for the whole net.
+- **Power:** adaptive TX power (just enough for the farthest node), an optional faster
+  spreading factor for close nets (`set sf`), and `set powersave` for trackers.
 
 ### How a net forms (managed mode)
 
@@ -86,12 +130,18 @@ with `-Ports`.
 PuTTY window at 115200 8N1 for each COM port it finds. Edit the `PUTTY` line if putty.exe
 isn't in `C:\Program Files\PuTTY`.
 
-**Send one command to every board (Windows):** `send_all.bat <command>` from a Command
-Prompt in this folder, e.g. `send_all.bat set netmode managed` or `send_all.bat status`.
-It finds the boards like `upload_all` does, types the command into each one's terminal
-and prints each reply. `-Ports COM3,COM5` picks the ports yourself. Close PuTTY first (an
-open port shows as busy). Settings save on each board as usual; per-board settings such as
-`set mycall` still need one board at a time.
+**Send commands to every board (Windows):** `.\send_all.bat <command>` from PowerShell or
+a Command Prompt in this folder, e.g. `.\send_all.bat set netmode managed` or
+`.\send_all.bat status`. It finds the boards like `upload_all` does, types the command into
+each one's terminal and prints each reply. `-Ports COM3,COM5` picks the ports yourself.
+Close PuTTY first (an open port shows as busy). Settings save on each board as usual;
+per-board settings such as `set mycall` still need one board at a time.
+
+**Commands from a text file:** `.\send_all.bat -File net.txt` sends every line of the file
+to every board, in order (one serial session per board). Blank lines and anything after `#`
+are skipped. A line that is only a frequency or a range (`927.5`, `903.0-903.6`) is sent as
+`set block <line>`, so a plain list of known transmitters works as a blocklist file. With one
+board, pasting the same lines into its PuTTY window works too.
 
 If an upload stalls at "Connecting...", hold the PRG/BOOT button until it starts.
 On Windows the boards need the CP210x USB driver.
@@ -333,6 +383,18 @@ set unblock 903.4          put one back
 set block clear            none blocked
 set                        lists the blocked frequencies
 ```
+
+To load a list, put one frequency or range per line in a text file and send it to every
+board (see Build and flash):
+
+```
+# blocks.txt: known transmitters near the bench
+927.5            # pager
+903.0-903.6      # repeater link
+915.8
+```
+
+`.\send_all.bat -File blocks.txt` (start with a `set block clear` line to replace the old list).
 
 Blocks are saved. The manager leaves them out of the hop set, first, then adds busy
 channels from the survey up to the same limit of 31 in all (at least 96 channels stay, the
@@ -592,60 +654,75 @@ and the band:
 
 ## Terminal commands
 
+`help` on a node prints a shorter version. Defaults in brackets. `set name` is an old alias for `set mycall`.
+
 ```
+-- Looking --
 help                 command list
-status               settings, radio, time, current slot and channel
-gps                  GPS time, fix, satellites, PPS
-text                 enter text mode, up to 200 chars per line (exit or /exit leaves); @CALL addresses one node
-test on|off          ping in every own slot (hop on) or every interval (hop off)
-stats [reset]        per-node packet counts, loss, RSSI, time error
+status               firmware, net, power, band, radio, time, hopping, texts, voice
+set                  all current settings
 who                  nodes on the net: call sign, address, slot, role, last heard, distance
-pos                  my position and all position reports heard
-scan [all|reset]     idle-time channel survey: busy channels, other LoRa nets
-audio                mic level, PTT state, audio test status
-audio loop on|off|ptt  mic to speaker: always, off, or only while PTT is held
-audio loop codec       while PTT is held: mic -> Codec2 -> speaker, no radio
-audio micgain <dB>     mic gain -10..30 dB (default 12); aim for speech peaks near -12 dBFS
-audio tone on|off    1 kHz test tone on the audio output
-audio gain <dB>      output level, -40 to 30 dB (default -12, saved)
-audio meter on|off   print the mic level twice a second
-audio mic left|right I2S channel for the mic (L/R to GND = left)
-set                  show all current settings
-set call <CALL>      net call sign (all nodes in a net must match)
-set group <CALL>|off orthogonal nets: shared group call seeds the hops (default off)
-set netnum <0-9>     orthogonal nets: this net's number in the group
-set band <band>      915 (Part 15, default) | 33cm | 70cm (Part 97), reboot to apply
-set mycall <CALL>    this node's own call sign, 1-8 characters, unique on the net
-set netmode <mode>   managed (default) | static
-set listen <s>       how long to listen for a manager before starting a net
-set n <2-256>        starting N if this node starts the net (static mode: N for all)
-set id <0..N-1>      static mode only: node ID = slot (unique per node)
-set hop on|off       TDMA + hopping (default on; needs bench or gps time)
-set ch <0-126>       fixed channel when hop is off (ham bands only); bench acquisition channel
-set power <dBm>      maximum TX power, 2..17 (SX1276/78) or -9..22 (SX1262), default 2
-set interval <ms>    test ping interval when hop is off
-set time <mode>      bench (default) | benchmaster | gps | local (local: ham bands only)
-set gps <rx> [tx] [pps]  GPS pins on the ESP32 (reboot to apply)
-set voice on|off     PTT sends Codec2 voice (default on)
-set codec <rate>     Codec2 3200, 2400 (default), 1600 or 1200
-set stationid <how>  ham bands: both (CW + RTTY, default) | cw | fsk | lora
-set idfreq <MHz>     CW/RTTY ID frequency (default: the fixed channel)
-set posint <s>       position report interval, 10-3600 s (default 120, 0 = off)
-set posecho <how>    line (default) | csv | off: how received reports print
-set pos <lat> <lon> [alt]  fixed position (no GPS); set pos gps to undo
-set retries <0-5>    resend an unacknowledged text up to this many times (default 2)
-set lbt <dBm>|off    listen before talk threshold, -120..-40 (default -90)
-set apc on|off       adaptive TX power, never above set power (default on)
-set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off
-set sf 7|6|5         spreading factor, the same on every node (6/5: SX1262 boards only)
-set block <MHz>[-<MHz>]  leave a known transmitter's channels out of the hop set (clear = none)
-set unblock <MHz>[-<MHz>]  put them back
-set hopadapt on|off  manager skips busy channels in the hop set (default on)
-set hopbusy <pct>    skip a channel busy in this % of quiet slots, 5-90 (default 20)
-set apcmargin <dB>   adaptive power margin above sensitivity, 5-40 (default 15)
-set survey on|off    idle-time channel measuring for scan (default on)
+stats [reset]        per-node packet counts, loss, RSSI, time error; packets by type
+gps                  GPS time, fix, satellites, PPS
+pos                  my position and every position report heard
+scan [all|reset]     channel survey: busy channels, other LoRa nets, hop set, blocks
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
+
+-- Talking --
+text                 text mode: up to 200 chars per line, @CALL for one node; exit leaves
+test on|off          ping in every own slot (hop on) or every interval (hop off)
+set retries <0-5>    resend an unacknowledged text up to n times [2]
+set voice on|off     PTT sends Codec2 voice [on]
+set codec <rate>     Codec2 3200, 2400, 1600 or 1200 [2400]
+
+-- This node --
+set mycall <CALL>    own call sign, 1-8 characters, unique on the net (needed on ham bands)
+set id <0..N-1>      static mode only: node ID = slot, unique per node
+set pos <lat> <lon> [alt]  fixed position for a node without GPS; set pos gps to undo
+set posint <s>       position report at least every s seconds, 10-3600, 0 = off [120]
+set posecho <how>    received reports print as line | csv | off [line]
+set gps <rx> [tx] [pps]  GPS pins on the ESP32 (reboot to apply)
+set powersave on|off tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off [off]
+
+-- Same on every node of a net --
+set call <CALL>      net call sign: seeds the hops, keeps nets apart
+set band <band>      915 (Part 15) | 33cm | 70cm (Part 97), reboot to apply [915]
+set time <mode>      bench | benchmaster (one per bench) | gps | local (ham bands) [bench]
+set netmode <mode>   managed | static [managed]
+set n <2-256>        starting N if this node starts the net (static mode: N for all) [8]
+set listen <s>       how long to listen for a manager before starting a net [20]
+set hop on|off       TDMA + hopping, needs bench or gps time [on]
+set sf 7|6|5         spreading factor; 6/5 SX1262 boards only, shorter range [7]
+set group <CALL>|off orthogonal nets: shared group call seeds the hops [off]
+set netnum <0-9>     orthogonal nets: this net's number in the group [0]
+
+-- Channels (manager decides for a managed net) --
+set block <MHz>[-<MHz>]    leave a known transmitter's channels out of the hop set
+set unblock <MHz>[-<MHz>]  put them back; set block clear removes all
+set hopadapt on|off  skip channels the survey finds busy [on]
+set hopbusy <pct>    busy in this % of quiet slots counts as busy, 5-90 [20]
+set lbt <dBm>|off    listen before talk: hold a packet if the channel is above this [-90]
+set survey on|off    measure idle channels for scan [on]
+set ch <0-126>       fixed channel (hop off, ham bands) and bench acquisition channel [63]
+
+-- Power and ID --
+set power <dBm>      maximum TX power: 2..17 (SX1276/78) or -9..22 (SX1262) [2]
+set apc on|off       adaptive TX power, never above set power [on]
+set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 [15]
+set stationid <how>  ham bands: both (CW + RTTY) | cw | fsk | lora [both]
+set idfreq <MHz>     CW/RTTY ID frequency, or default (the fixed channel)
+set interval <ms>    test ping interval when hop is off
+
+-- Audio (Heltec V3) --
+audio                mic level, PTT state, audio test status
+audio loop on|off|ptt  mic to speaker: always, off, or only while PTT is held
+audio loop codec     while PTT is held: mic -> Codec2 -> speaker, no radio
+audio micgain <dB>   mic gain -10..30 dB [12]; aim for speech peaks near -12 dBFS
+audio gain <dB>      output level -40..30 dB [-12]
+audio tone on|off    1 kHz test tone on the audio output
+audio meter on|off   print the mic level twice a second
+audio mic left|right I2S channel for the mic (L/R to GND = left)
 ```
 
 Settings are saved to flash when changed. Numbers must be whole numbers in range
@@ -656,15 +733,15 @@ cause a rejoin in static mode.
 
 ## Bench test with the net manager (before GPS boards arrive)
 
-1. Flash every board. Keep `set call` the same on all and the bench time setup from
-   step 2 (one `benchmaster`, the rest `bench`).
+1. Flash every board. Keep `set call` the same on all, one board `set time benchmaster`
+   and the rest `set time bench`.
 2. Give each board its own call sign: `set mycall KD2ABC`, `set mycall W6MRR-2`, ...
 3. Reset all boards. Within about 25 s one of them prints "starting the net as manager",
    and the others print "Net: joining" and then "Net: member".
 4. `who` on any board lists the net with names, addresses, slots, manager and deputies.
    `status` shows this node's role, address, N and slot position.
 5. `text` on any board: messages show up as `[KD2ABC] hello` on the others.
-6. `test on` everywhere, then `stats`: loss near 0, as in step 2.
+6. `test on` everywhere, then `stats`: loss should be near 0.
 7. Failover: unplug the manager. Within about 3 frames (3 s at N = 8), deputy 1 prints
    "taking over as manager" and traffic carries on. About 30 frames later the old
    manager's slot is freed. Plug it back in and it rejoins as a member.
@@ -730,6 +807,10 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.23.1:** `send_all.bat -File <file>` sends every line of a text file to every board (bare
+frequencies become `set block`). README: quick start, contents, grouped command reference,
+blocklist file example. No firmware behaviour change.
 
 **0.23.0:** `set block <MHz>[-<MHz>]`, `set unblock`, `set block clear`: hand blocklist for known
 transmitters. The manager leaves blocked channels out of the hop set before busy ones (31 in all

@@ -3,6 +3,12 @@
 #   .\send_all.ps1 set netmode managed           # all boards found
 #   .\send_all.ps1 -Ports COM3,COM5 status       # only these ports
 #   send_all.bat set time bench                  # same, from cmd or a shortcut
+#   .\send_all.ps1 -File setup.txt               # every line of a text file, in order
+#
+# With -File, each line is one terminal command. Blank lines and anything after
+# a # are skipped. A line that is only a frequency or a range (927.5 or
+# 903.0-903.6) is sent as "set block <line>", so a plain list of frequencies
+# works as a blocklist file.
 #
 # Boards are found by their USB-serial chip: CP210x (Heltec, most LilyGO) or
 # WCH CH9102/CH340 (some T-Beams). Close PuTTY and other serial monitors first:
@@ -12,16 +18,32 @@
 param(
     [Parameter()][string[]]$Ports = @(),
     [Parameter()][int]$WaitMs = 1500,
+    [Parameter()][string]$File = "",
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Command
 )
 
 # Via send_all.bat (powershell -File) "-Ports COM3,COM5" arrives as one string: split it.
 $Ports = @($Ports | ForEach-Object { $_ -split "," } | Where-Object { $_ })
-$line = ($Command -join " ").Trim()
-if (-not $line) {
+$lines = @()
+if ($File) {
+    if (-not (Test-Path $File)) { Write-Host "File not found: $File" -ForegroundColor Red; exit 1 }
+    foreach ($l in Get-Content $File) {
+        $t = ($l -replace "#.*$", "").Trim()
+        if (-not $t) { continue }
+        if ($t -match "^[0-9]+(\.[0-9]+)?(\s*-\s*[0-9]+(\.[0-9]+)?)?$") { $t = "set block " + ($t -replace "\s", "") }
+        $lines += $t
+    }
+    if ($lines.Count -eq 0) { Write-Host "No commands in $File" -ForegroundColor Yellow; exit 1 }
+} else {
+    $one = ($Command -join " ").Trim()
+    if ($one) { $lines = @($one) }
+}
+if ($lines.Count -eq 0) {
     Write-Host "Usage: send_all.bat <command>     e.g.  send_all.bat set netmode managed" -ForegroundColor Yellow
+    Write-Host "       send_all.bat -File <file>  one command (or block frequency) per line" -ForegroundColor Yellow
     exit 1
 }
+$line = if ($File) { "$($lines.Count) commands from $File" } else { $lines[0] }
 
 if ($Ports.Count -eq 0) {
     $Ports = @(Get-CimInstance Win32_PnPEntity |
@@ -66,11 +88,14 @@ foreach ($port in $Ports) {
         $sp.Write("`r")
         $probe = Read-For $sp 400
         if ($probe -match "text> ") { $sp.Write("exit`r"); [void](Read-For $sp 300) }
-        $sp.Write("$line`r")
-        $reply = Read-For $sp $WaitMs
-        $reply = ($reply -replace "`r", "") -split "`n" | ForEach-Object { $_ -replace "^(text)?> ?", "" } |
-            Where-Object { $_.Trim() -ne "" -and $_.Trim() -ne ">" -and $_.Trim() -ne $line }
-        if ($reply) { $reply | ForEach-Object { Write-Host "  $_" } } else { Write-Host "  (no reply)" -ForegroundColor Yellow }
+        foreach ($cmd in $lines) {
+            if ($lines.Count -gt 1) { Write-Host "  > $cmd" -ForegroundColor DarkGray }
+            $sp.Write("$cmd`r")
+            $reply = Read-For $sp $WaitMs
+            $reply = ($reply -replace "`r", "") -split "`n" | ForEach-Object { $_ -replace "^(text)?> ?", "" } |
+                Where-Object { $_.Trim() -ne "" -and $_.Trim() -ne ">" -and $_.Trim() -ne $cmd }
+            if ($reply) { $reply | ForEach-Object { Write-Host "  $_" } } else { Write-Host "  (no reply)" -ForegroundColor Yellow }
+        }
         $ok += $port
     } finally {
         $sp.Close()
