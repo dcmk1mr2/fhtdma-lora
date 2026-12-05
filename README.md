@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.21.2**.
+bench, from one board acting as time master. Current version: **0.21.3**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -498,6 +498,36 @@ on, sync word 0x12).
   ID; release PTT at least that often.
 - **No encryption** is used, as Part 97 requires.
 
+### Independent and orthogonal nets under Part 97
+
+Part 97 doesn't say how separate nets coordinate their hopping, so both are allowed on
+33cm and 70cm: independent nets (each net's hop sequence seeded from its own net call, the
+firmware default) and orthogonal nets (nets sharing one seed, offset 12 channels apart so
+they never share a channel). Orthogonal mode is in the hop code (`hopseq::channel(slot, net)`)
+but has no terminal setting yet. The spread spectrum rules (47 CFR 97.305 for which bands
+allow SS, 97.311 for the conditions) are what apply. As we read them:
+
+- **Public documentation:** the technical characteristics, including how the hop sequence
+  is generated, must be documented publicly. This README, `src/hopseq.h` and the design doc
+  do that (SHA-256 of the net call, SipHash, a Fisher-Yates shuffle per 127-slot epoch, the
+  adaptive skip mask sent in the beacon) once the repository or a copy of them is public.
+- **Power:** at most 10 W PEP. These boards top out at 22 dBm (160 mW); adaptive power
+  (`set apc on`, the default) keeps each node at the least power that reaches its net.
+- **Station ID:** every station identifies with its own call sign (97.119): `set mycall`,
+  plus the CW/RTTY ID on a fixed frequency every 9 minutes and at the end.
+- **No encryption** (97.113): packets are plain and the format is documented.
+- **No harmful interference:** SS stations must not cause it and must accept it.
+
+Band cautions:
+
+- **70cm:** the 10 channels at 433.1-434.9 MHz sit near satellite and weak-signal segments
+  in some band plans. Check your local band plan or frequency coordinator, and move the plan
+  (`CH70_BASE_MHZ` in `include/config.h`) if needed.
+- **33cm:** amateurs are secondary to federal radiolocation and to ISM devices in 902-928
+  MHz, and Part 15 users (including other nets of this firmware on `band 915`) share it.
+
+Check the current rule text at ecfr.gov (47 CFR Part 97) before relying on this summary.
+
 ## Terminal commands
 
 ```
@@ -634,6 +664,9 @@ test/host/sim/     12-node simulation of the net manager (join, growth, duplicat
 ```
 
 ## Version history
+
+**0.21.3:** README: Part 97 notes for independent and orthogonal nets (spread spectrum
+conditions, power, ID, encryption, band cautions). No firmware behaviour change.
 
 **0.21.2:** `set power` accepts the SX1262's full range, -9 to +22 dBm (was 2 to 22), and
 adaptive power can go that low too. SX1276/78 boards stay at 2 to 17 dBm (PA_BOOST output).
