@@ -9,7 +9,10 @@ namespace apc {
 
 // Sensitivity at 125 kHz: SF7 -123 dBm (SX1262 -124, SX1276 -123); about 3 dB
 // less per step down (SF6 -120, SF5 -117; SX1262 data sheet, rounded down).
-static float sensitivity(uint8_t sf) { return sf >= 7 ? -123.0f : sf == 6 ? -120.0f : -117.0f; }
+// Half the bandwidth gains about 3 dB.
+static float sensitivity(uint8_t sf) {
+  return (sf >= 7 ? -123.0f : sf == 6 ? -120.0f : -117.0f) - (g_settings.narrowBw ? 3.0f : 0.0f);
+}
 static const uint32_t KEEP_MS = 10UL * 60 * 1000;  // forget nodes not heard for 10 minutes
 static const uint32_t STEP_DOWN_MS = 30000;
 static const int8_t MIN_DBM = LORA_POWER_MIN;      // lowest the radio can do

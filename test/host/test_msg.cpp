@@ -20,6 +20,7 @@ uint8_t netTag() { return 0x42; }
 static uint16_t g_seq = 100;
 namespace app { uint16_t nextSeq() { return g_seq++; } }
 namespace apc { int8_t nowDbm() { return 7; } }
+namespace voice { bool activeRecently() { return false; } }
 namespace net {
 uint8_t myAddr() { return 3; }
 uint16_t currentN() { return 8; }

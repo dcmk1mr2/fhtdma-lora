@@ -20,6 +20,9 @@ static Mode s_mode = Mode::Command;
 static char s_line[256];
 static size_t s_len = 0;
 static bool s_lastWasCR = false;
+static volatile uint32_t s_lastInputMs = 0;
+
+uint32_t lastInputMs() { return s_lastInputMs; }
 
 static const char* prompt() { return s_mode == Mode::Text ? "text> " : "> "; }
 
@@ -88,7 +91,12 @@ static void help() {
       "  set retries <n>      resend an unacknowledged text up to n times (0-5, default 2)\r\n"
       "  set apc on|off       adaptive TX power: just enough for the farthest node (default on)\r\n"
       "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
-      "  set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off\r\n"
+      "  set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off,\r\n"
+      "                       GPS power save mode (not in time mode gps)\r\n"
+      "  set lightsleep on|off with powersave: ESP32 light sleep in those slots (not in time mode gps;\r\n"
+      "                       waits 2 min after boot or typing; USB terminal may drop, reboot to reach it)\r\n"
+      "  set bw 125|62.5      LoRa bandwidth; 62.5 needs sf 5 (every node the same)\r\n"
+      "  set base70 <MHz>     70cm: first of the 10 channels (default 433.1)\r\n"
       "  set sf 7|6|5         spreading factor, same on every node (6/5: SX1262 only, shorter range)\r\n"
       "  set block <MHz>[-<MHz>]  leave channels of a known transmitter out of the hop set (clear = none)\r\n"
       "  set unblock <MHz>[-<MHz>]  put them back\r\n"
@@ -155,7 +163,10 @@ static void showSettings() {
   Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
-  Serial.printf("  sf        %u, powersave %s\r\n", g_settings.sf, g_settings.powerSave ? "on" : "off");
+  Serial.printf("  sf        %u, bw %.1f kHz, powersave %s, lightsleep %s\r\n", g_settings.sf, loraBwKHz(),
+                g_settings.powerSave ? "on" : "off", g_settings.lightSleep ? "on" : "off");
+  Serial.printf("  base70    %.3f MHz (70cm channels %.1f-%.1f)\r\n", ch70BaseMHz(), ch70BaseMHz(),
+                ch70BaseMHz() + CH_STEP_MHZ * (CH70_COUNT - 1));
   printBlocks();
   Serial.printf("  hopadapt  %s, hopbusy %u%%\r\n", g_settings.hopAdapt ? "on" : "off", g_settings.hopBusyPct);
   if (g_settings.lbtDbm) Serial.printf("  lbt       %d dBm, survey %s\r\n", g_settings.lbtDbm, g_settings.survey ? "on" : "off");
@@ -412,6 +423,20 @@ static void cmdSet(char* key, char* val, bool extra) {
     if (g_settings.powerSave)
       Serial.printf("Power save on: radio listens only when needed, display off%s\r\n",
                     g_settings.voiceOn ? " (CPU stays at 240 MHz while voice is on: set voice off for 80 MHz)" : ", CPU 80 MHz");
+  } else if (!strcasecmp(key, "lightsleep")) {
+    if (!strcasecmp(val, "on")) g_settings.lightSleep = true;
+    else if (!strcasecmp(val, "off")) g_settings.lightSleep = false;
+    else {
+      Serial.print("usage: set lightsleep on|off\r\n");
+      return;
+    }
+    if (g_settings.lightSleep) {
+      Serial.print("Light sleep on: the ESP32 sleeps in slots where the radio is off, starting 2 min after the\r\n"
+                   "last thing typed (and 2 min after boot). The USB terminal may stop answering then:\r\n"
+                   "reboot and type set lightsleep off within 2 min to turn it off.\r\n");
+      if (!g_settings.powerSave) Serial.print("It needs set powersave on as well.\r\n");
+      if (g_settings.timeMode == TimeMode::Gps) Serial.print("Not used in time mode gps (the PPS timing needs the CPU awake).\r\n");
+    }
   } else if (!strcasecmp(key, "sf")) {
     long v;
     if (!parseNum(val, 5, 7, v) || !radio::setSpreadingFactor((uint8_t)v)) {
@@ -423,8 +448,40 @@ static void cmdSet(char* key, char* val, bool extra) {
       return;
     }
     g_settings.sf = (uint8_t)v;
+    if (g_settings.sf != 5 && g_settings.narrowBw) {
+      g_settings.narrowBw = false;
+      radio::applyBandwidth();
+      Serial.print("Bandwidth back to 125 kHz (62.5 kHz only fits a slot at SF5)\r\n");
+    }
     Serial.printf("SF%u: every node in net %s must use the same (set sf %u on each). %s\r\n", g_settings.sf, g_settings.call,
                   g_settings.sf, g_settings.sf < 7 ? "Shorter airtime, about 3 dB less range per step; SX1276 boards can't join." : "");
+  } else if (!strcasecmp(key, "bw")) {
+    if (!strcmp(val, "125")) {
+      g_settings.narrowBw = false;
+    } else if (!strcmp(val, "62.5") || !strcmp(val, "62")) {
+      if (g_settings.sf != 5) {
+        Serial.print("62.5 kHz needs set sf 5 first: at SF6/SF7 a voice packet doesn't fit a 140 ms slot\r\n");
+        return;
+      }
+      g_settings.narrowBw = true;
+    } else {
+      Serial.print("usage: set bw 125|62.5\r\n");
+      return;
+    }
+    radio::applyBandwidth();
+    Serial.printf("Bandwidth %.1f kHz: every node of the net must use the same (and the same sf)\r\n", loraBwKHz());
+  } else if (!strcasecmp(key, "base70")) {
+    float mhz = atof(val);
+    uint32_t khz = (uint32_t)(mhz * 1000.0f + 0.5f);
+    if (khz < 420000 || khz > 448200) {
+      Serial.print("base70 must be 420.0-448.2 MHz (10 channels 200 kHz apart must fit in 420-450)\r\n");
+      return;
+    }
+    g_settings.base70kHz = khz;
+    if (g_settings.band == Band::Ham70) radio::setChannel(g_settings.channel);  // retune the fixed channel
+    Serial.printf("70cm channels %.3f-%.3f MHz, every node of the net must match; ID on %.3f MHz\r\n", ch70BaseMHz(),
+                  ch70BaseMHz() + CH_STEP_MHZ * (CH70_COUNT - 1), idFreqMHz());
+    rejoin = true;
   } else if (!strcasecmp(key, "block") || !strcasecmp(key, "unblock")) {
     bool add = !strcasecmp(key, "block");
     if (add && !strcasecmp(val, "clear")) {
@@ -860,6 +917,7 @@ void begin() {
 void loop() {
   while (Serial.available()) {
     char c = (char)Serial.read();
+    s_lastInputMs = millis() | 1;
     if (c == '\n' && s_lastWasCR) {  // CRLF: already handled the CR
       s_lastWasCR = false;
       continue;

@@ -47,6 +47,7 @@ bool setPower(int8_t dbm);
 // Net-wide speed option (0.20): 7 (default), or 6 / 5 on SX1262 boards only.
 // Every node of a net must use the same value.
 bool setSpreadingFactor(uint8_t sf);
+void applyBandwidth();  // after g_settings.narrowBw changed
 float channelMHz(uint8_t ch);
 bool txBlockedNoCall();  // ham band and no `set mycall`: radio refuses to transmit
 bool txBlockedUnslotted();
@@ -66,6 +67,7 @@ struct Counters {
   uint32_t rfIds;        // CW/RTTY station IDs sent
   uint32_t lbtHeld;      // packets held for a later slot: channel busy (listen before talk)
   uint32_t slots, slotsAsleep;  // hopping slots, and of those with the radio in standby (power save)
+  uint32_t lightSleepMs;  // time the ESP32 spent in light sleep (set lightsleep)
 };
 
 // Idle-time survey of each hop channel (slots where our net was quiet).

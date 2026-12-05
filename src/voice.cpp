@@ -35,6 +35,7 @@ static uint8_t s_txq[TXQ];
 static int s_txHead = 0, s_txLen = 0;       // byte ring
 static volatile bool s_tx = false;          // holding the floor
 static volatile bool s_wantTx = false;      // PTT says talk
+static volatile bool s_window = false;      // this talk yields every WINDOW_EVERY-th slot
 
 // Decoder side: main loop (packets) -> audio task (decode, play).
 static struct CODEC2* s_dec = nullptr;
@@ -115,6 +116,39 @@ bool setMode(int bitrate) {
   return true;
 }
 
+// Share of slots the talker gets: not the manager's beacon (position 0, managed
+// nets), not bench sync slots (1 in SYNC_PERIOD), and with the window not 1 in
+// WINDOW_EVERY either.
+static float slotShare(bool window) {
+  float f = 1.0f;
+  if (g_settings.netMode == NetMode::Managed && net::currentN()) f -= 1.0f / net::currentN();
+  if (g_settings.timeMode != TimeMode::Gps) f -= 1.0f / SYNC_PERIOD;
+  if (window) f -= 1.0f / WINDOW_EVERY;
+  return f;
+}
+// Audio one voice packet can carry, ms (64-byte payload, at most 15 frames).
+static int msPerPacket(int bitrate) {
+  return bitrate == 3200 ? 160 : bitrate == 2400 ? 200 : bitrate == 1600 ? 320 : 400;
+}
+// The audio keeps up when packets carry at least one slot of audio on average.
+static bool keepsUp(int bitrate, bool window) { return msPerPacket(bitrate) * slotShare(window) >= SLOT_MS; }
+
+// At PTT: the codec rate that keeps up with this net's slots (step down from the
+// setting if needed), and whether there is room for the ACK/telemetry window.
+static void pickRate() {
+  static const int rates[] = {3200, 2400, 1600, 1200};
+  int want = g_settings.voiceBitrate;
+  for (int r : rates)
+    if (r <= want && keepsUp(r, false)) { want = r; break; }
+  if (want != modeBitrate(s_mode) && !setMode(want)) want = modeBitrate(s_mode);
+  if (want != g_settings.voiceBitrate)
+    terminal::printAsync("! Codec2 %d can't keep up with N=%u (%.0f%% of slots): using %d for now", g_settings.voiceBitrate,
+                         net::currentN(), slotShare(false) * 100, want);
+  s_window = keepsUp(modeBitrate(s_mode), true);
+}
+
+bool windowSlot(int64_t slot) { return slot % WINDOW_EVERY == WINDOW_EVERY / 2; }
+
 void loop() {
   if (!s_enc || !audio::available()) return;
   uint32_t now = millis();
@@ -145,6 +179,7 @@ void loop() {
       }
       return;  // try again next loop while PTT is held
     }
+    pickRate();
     portENTER_CRITICAL(&s_mux);
     s_encFill = 0;
     s_txLen = 0;
@@ -153,7 +188,7 @@ void loop() {
     s_tx = true;
     s_lastTxMs = now;
     talkStartMs = now;
-    terminal::printAsync("[TX voice, Codec2 %d]", modeBitrate(s_mode));
+    terminal::printAsync("[TX voice, Codec2 %d%s]", modeBitrate(s_mode), s_window ? "" : ", no ACK window");
   } else if (!ptt && s_wantTx) {
     s_wantTx = false;  // radio flushes what's queued, then s_tx drops
   }
@@ -207,6 +242,12 @@ void onMicBlock(const int16_t* pcm, int n) {
 }
 
 bool transmitting() { return s_tx; }
+bool yieldsSlot(int64_t slot) { return s_tx && s_window && windowSlot(slot); }
+// Listeners work out the talker's window from the same inputs (its codec rate,
+// N, time mode), so no packet format change is needed.
+bool listenerWindow(int64_t slot) {
+  return floorBusy() && windowSlot(slot) && keepsUp(modeBitrate(s_rxMode), true);
+}
 
 size_t fillSlot(uint8_t* buf, size_t max) {
   if (!s_tx) return 0;
@@ -360,6 +401,9 @@ bool playBlock(int16_t*, int) { return false; }
 bool transmitting() { return false; }
 size_t fillSlot(uint8_t*, size_t) { return 0; }
 bool floorBusy() { return false; }
+bool windowSlot(int64_t) { return false; }
+bool yieldsSlot(int64_t) { return false; }
+bool listenerWindow(int64_t) { return false; }
 void onPacket(uint8_t, uint16_t, uint8_t, const uint8_t*, size_t) {}
 bool activeRecently() { return false; }
 bool setMode(int) { return false; }

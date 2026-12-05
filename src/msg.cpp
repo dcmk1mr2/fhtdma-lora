@@ -1,6 +1,7 @@
 #include "msg.h"
 #include "app.h"
 #include "apc.h"
+#include "voice.h"
 #include "config.h"
 #include "net.h"
 #include "packet.h"
@@ -346,6 +347,14 @@ void loop() {
         terminal::printAsync("[not sent: radio did not transmit it] \"%s\"", m.text);
         m.used = false;
       }
+      continue;
+    }
+    // While someone talks, ACKs only get out in the window slots: keep waiting
+    // instead of counting it as a miss.
+    if (voice::activeRecently()) {
+      portENTER_CRITICAL(&s_mux);
+      if (m.sentMs) m.sentMs = now ? now : 1;
+      portEXIT_CRITICAL(&s_mux);
       continue;
     }
     if (now - sent < ackWaitMs()) continue;

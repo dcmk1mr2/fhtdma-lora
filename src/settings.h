@@ -57,6 +57,9 @@ struct Settings {
   bool apc;                 // adaptive TX power (never above powerDbm)
   uint8_t apcMarginDb;      // adaptive power: dB above sensitivity at the farthest node
   bool powerSave;         // balloon / tracker: radio listens only when needed, CPU 80 MHz, display off
+  bool lightSleep;        // power save: ESP32 light sleep in slots where the radio is off (not in time mode gps)
+  uint32_t base70kHz;       // 70cm: frequency of the first of the 10 channels, kHz (default 433100)
+  bool narrowBw;            // 62.5 kHz bandwidth instead of 125 (needs sf 5, every node the same)
   uint8_t sf;               // spreading factor, 7 (default) or 6 / 5 (SX1262 only, every node the same)
   uint8_t blockMask[16];    // channels blocked by hand (known transmitters), bit c of byte c/8
   bool hopAdapt;            // manager skips busy channels in the hop set
@@ -71,6 +74,8 @@ void settingsSave();
 // First byte of SHA-256(call sign). Packets from other nets are ignored.
 // Also loads the hop key (first 16 bytes of the same hash).
 uint8_t netTag();
+float loraBwKHz();         // 125 or 62.5
+float ch70BaseMHz();       // 70cm channel 0
 // Orthogonal nets: a group call is set and the band has 127 channels (not 70cm).
 bool orthMode();
 void recomputeNetTag();

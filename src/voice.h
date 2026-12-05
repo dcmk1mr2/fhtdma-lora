@@ -17,8 +17,17 @@ void loop();                       // main loop: PTT -> start/stop talking
 void onMicBlock(const int16_t* pcm, int n);
 bool playBlock(int16_t* out, int n); // false = nothing to play
 
+// ACK/telemetry window: while someone talks, the slot with slot % WINDOW_EVERY ==
+// WINDOW_EVERY/2 (every 4.5 s) goes back to its normal owner, so ACKs, position
+// reports and keepalives still get out. Only when the codec rate leaves room;
+// at PTT the talker steps the rate down if the net's slots can't carry it.
+static const int WINDOW_EVERY = 32;
+
 // Radio task (core 0).
 bool transmitting();               // this node holds the floor
+bool windowSlot(int64_t slot);     // the window position (whether or not in use)
+bool yieldsSlot(int64_t slot);     // talking, and this slot goes to its owner
+bool listenerWindow(int64_t slot); // someone else talks, and this slot is free for its owner
 size_t fillSlot(uint8_t* buf, size_t max);  // voice packet for this slot, 0 = none ready
 bool floorBusy();                  // someone else is talking: stay off the air
 

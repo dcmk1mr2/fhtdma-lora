@@ -10,7 +10,9 @@
 #include <RadioLib.h>
 #include <SPI.h>
 #include <esp_timer.h>
+#include "terminal.h"
 #include "wdt.h"
+#include <esp_sleep.h>
 #if defined(BOARD_HELTEC_V3)
 #include <soc/soc.h>
 #include <soc/usb_serial_jtag_reg.h>
@@ -57,6 +59,7 @@ static volatile int16_t s_pendingChannel = -1;  // set from main loop, applied b
 static volatile int16_t s_pendingPower = -100;
 static int8_t s_powerNow = 0;
 static volatile int8_t s_pendingSf = 0;
+static volatile bool s_pendingBw = false;
 static int64_t s_listenAllUntil = 0;  // power save: hear every slot until then (ACKs, after a text)  // power applied by setPower (adaptive); 0 = `set power`
 
 static volatile bool s_hopping = false;
@@ -84,7 +87,7 @@ static void IRAM_ATTR onRadioIrq() {
 }
 
 float channelMHz(uint8_t ch) {
-  if (g_settings.band == Band::Ham70) return CH70_BASE_MHZ + CH_STEP_MHZ * (ch % CH70_COUNT);
+  if (g_settings.band == Band::Ham70) return ch70BaseMHz() + CH_STEP_MHZ * (ch % CH70_COUNT);
   return CH_BASE_MHZ + CH_STEP_MHZ * ch;
 }
 
@@ -286,6 +289,11 @@ static void applyPending() {
     s_radio.setSpreadingFactor((uint8_t)sf);
     if (s_state != State::Tx) startRx();
   }
+  if (s_pendingBw) {  // after SF: 62.5 kHz only fits a slot at SF5
+    s_pendingBw = false;
+    s_radio.setBandwidth(loraBwKHz());
+    if (s_state != State::Tx) startRx();
+  }
   int16_t p = s_pendingPower;
   if (p != -100) {
     s_pendingPower = -100;
@@ -293,6 +301,23 @@ static void applyPending() {
     s_radio.setOutputPower((int8_t)p);
     if (s_state != State::Tx) startRx();
   }
+}
+
+// Light sleep (set lightsleep, with power save) in a slot where the radio is
+// off: the whole chip stops until a timer wakes it LS_WAKE_US before the next
+// slot. Never in time mode gps (the PPS edge must be timed by a running CPU),
+// with voice on (I2S), or within 2 min of boot or of the last byte typed, so
+// that a USB terminal lost to sleep can be won back by rebooting.
+static const int64_t LS_MIN_US = 15000, LS_WAKE_US = 4000;
+static int64_t s_asleepSlot = -1;  // slot with the radio in standby (power save)
+static const uint32_t LS_QUIET_MS = 120000;
+static bool lightSleepOk() {
+  if (!g_settings.powerSave || !g_settings.lightSleep || g_settings.voiceOn) return false;
+  if (g_settings.timeMode == TimeMode::Gps) return false;
+  uint32_t now = millis(), typed = terminal::lastInputMs();
+  if (now < LS_QUIET_MS) return false;
+  if (typed && now - typed < LS_QUIET_MS) return false;
+  return !voice::floorBusy() && !voice::transmitting();
 }
 
 // Wait until the radio interrupts or the local clock reaches untilLocal.
@@ -441,7 +466,8 @@ static void runSlotted() {
       // slot (position 0 in a managed net); everyone else stays quiet meanwhile.
       bool beaconSlot = use == net::SlotUse::Beacon ||
                         (net::role() != net::Role::Static && net::position(slot) == 0);
-      bool txChance = use == net::SlotUse::Own || (voice::transmitting() && !beaconSlot);
+      bool talkSlot = voice::transmitting() && !beaconSlot && !voice::yieldsSlot(slot);
+      bool txChance = use == net::SlotUse::Own || talkSlot;
       SlotFiller f = s_filler;
       int idStamp = -1;
       size_t idLen = 0;
@@ -453,14 +479,15 @@ static void runSlotted() {
         havePending = true;
         pendingOwn = use == net::SlotUse::Own;
         use = net::SlotUse::None;
-      } else if (voice::transmitting() && !beaconSlot) {
+      } else if (talkSlot) {
         size_t vlen = voice::fillSlot(pending.buf, sizeof(pending.buf));
         if (vlen >= PKT_HEADER_LEN) pending.buf[2] = net::myAddr();
         pending.len = (uint8_t)vlen;
         pending.stampOffset = -1;
         havePending = vlen > 0;
         use = net::SlotUse::None;
-      } else if (voice::floorBusy() && use != net::SlotUse::Beacon) {
+      } else if (voice::floorBusy() && use != net::SlotUse::Beacon &&
+                 !(use == net::SlotUse::Own && voice::listenerWindow(slot))) {
         use = net::SlotUse::None;
       }
       // Listen before talk: if someone else is on this slot's channel right now,
@@ -510,6 +537,7 @@ static void runSlotted() {
         s_radio.standby();
         s_state = State::Idle;
         s_counters.slotsAsleep++;
+        s_asleepSlot = slot;
       }
     }
   }
@@ -539,6 +567,15 @@ static void runSlotted() {
       if (s_svN < 3) at = slotStart + SV_AT_US[s_svN];
     }
     if (s_svN < 3 && at < nextNet && at > now) nextNet = at;
+  }
+  if (s_asleepSlot == slot && s_state == State::Idle && !havePending && lightSleepOk()) {
+    int64_t left = nextNet - timebase::nowUs();
+    if (left >= LS_MIN_US) {
+      int64_t t0 = esp_timer_get_time();
+      esp_sleep_enable_timer_wakeup((uint64_t)(left - LS_WAKE_US));
+      esp_light_sleep_start();  // esp_timer keeps counting (corrected from the RTC clock)
+      s_counters.lightSleepMs += (uint32_t)((esp_timer_get_time() - t0) / 1000);
+    }
   }
   waitUntil(timebase::localUs() + (nextNet - timebase::nowUs()));
 }
@@ -582,17 +619,17 @@ static void boardRf() {
 static int configLoRa(bool boot) {
 #ifdef RADIO_SX1262
   // Sync word 0x12 maps to 0x1424 on the SX126x, which talks to SX127x private networks.
-  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, g_settings.sf, LORA_CR, LORA_SYNC_WORD,
+  int st = s_radio.begin(channelMHz(g_settings.channel), loraBwKHz(), g_settings.sf, LORA_CR, LORA_SYNC_WORD,
                          s_powerNow ? s_powerNow : g_settings.powerDbm, LORA_PREAMBLE, s_tcxoV);
   if (st != RADIOLIB_ERR_NONE && boot && s_tcxoV != 0.0f) {
     // Some modules (E22 variants) use a plain crystal: retry without the TCXO.
     Serial.printf("Radio init with TCXO failed (code %d), retrying with crystal\r\n", st);
     s_tcxoV = 0.0f;
-    st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, g_settings.sf, LORA_CR, LORA_SYNC_WORD,
+    st = s_radio.begin(channelMHz(g_settings.channel), loraBwKHz(), g_settings.sf, LORA_CR, LORA_SYNC_WORD,
                        s_powerNow ? s_powerNow : g_settings.powerDbm, LORA_PREAMBLE, s_tcxoV);
   }
 #else
-  int st = s_radio.begin(channelMHz(g_settings.channel), LORA_BW_KHZ, g_settings.sf, LORA_CR, LORA_SYNC_WORD,
+  int st = s_radio.begin(channelMHz(g_settings.channel), loraBwKHz(), g_settings.sf, LORA_CR, LORA_SYNC_WORD,
                          s_powerNow ? s_powerNow : g_settings.powerDbm, LORA_PREAMBLE);
 #endif
   if (st != RADIOLIB_ERR_NONE) {
@@ -708,6 +745,8 @@ bool setChannel(uint8_t ch) {
   s_pendingChannel = ch;
   return true;
 }
+
+void applyBandwidth() { s_pendingBw = true; }
 
 bool setSpreadingFactor(uint8_t sf) {
 #ifdef RADIO_SX1262

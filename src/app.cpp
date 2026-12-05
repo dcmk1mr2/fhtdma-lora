@@ -8,6 +8,7 @@
 #include "terminal.h"
 #include "timebase.h"
 #include "net.h"
+#include "gps.h"
 #include "pos.h"
 #include "msg.h"
 #include "apc.h"
@@ -383,7 +384,7 @@ void printStatus(Print& out) {
   apc::printStatus(out);
   if (g_settings.band == Band::Ham70)
     out.printf("Band:      70cm amateur (Part 97), %u channels %.1f-%.1f MHz, ID: %s%s\r\n", CH70_COUNT,
-               CH70_BASE_MHZ, CH70_BASE_MHZ + CH_STEP_MHZ * (CH70_COUNT - 1), g_settings.name,
+               ch70BaseMHz(), ch70BaseMHz() + CH_STEP_MHZ * (CH70_COUNT - 1), g_settings.name,
                myCallIsSet() ? "" : "  ** set mycall: not transmitting **");
   else if (g_settings.band == Band::Ham33)
     out.printf("Band:      33cm amateur (Part 97), 127 channels 902.3-927.5 MHz, ID: %s%s\r\n", g_settings.name,
@@ -399,8 +400,8 @@ void printStatus(Print& out) {
                  g_settings.stationId == StationId::Cw ? "CW 20 wpm" : g_settings.stationId == StationId::Fsk ? "RTTY 45 bd/170 Hz" : "CW 20 wpm + RTTY 45 bd/170 Hz",
                  idFreqMHz(), (unsigned long)radio::counters().rfIds, radio::rfIdWanted() ? ", due now" : "");
   }
-  out.printf("Radio:     SF%d BW%.0f kHz CR4/%d, preamble %d, %d-byte airtime %.1f ms, TX latency %ld us\r\n",
-             g_settings.sf, LORA_BW_KHZ, LORA_CR, LORA_PREAMBLE, PKT_MAX_LEN, radio::airtimeUs(PKT_MAX_LEN) / 1000.0f,
+  out.printf("Radio:     SF%d BW%.1f kHz CR4/%d, preamble %d, %d-byte airtime %.1f ms, TX latency %ld us\r\n",
+             g_settings.sf, loraBwKHz(), LORA_CR, LORA_PREAMBLE, PKT_MAX_LEN, radio::airtimeUs(PKT_MAX_LEN) / 1000.0f,
              (long)radio::txLatencyUs());
   out.printf("Time mode: %s, %s (%s)", timeModeName(g_settings.timeMode), timebase::synced() ? "synced" : "NOT synced",
              timebase::qualityName(timebase::quality()));
@@ -437,6 +438,13 @@ void printStatus(Print& out) {
     const radio::Counters& c = radio::counters();
     out.printf("Power save: on, radio asleep in %.0f%% of slots, CPU %lu MHz, display off\r\n",
                c.slots ? 100.0 * c.slotsAsleep / c.slots : 0.0, (unsigned long)getCpuFrequencyMhz());
+    out.printf("GPS power save: %s\r\n", gps::powerSaving() ? "on (UBX-CFG-RXM sent)"
+               : g_settings.timeMode == TimeMode::Gps ? "off (time mode gps needs steady PPS)"
+               : g_settings.gpsTx < 0 ? "off (gps tx pin not wired)" : "off");
+    if (g_settings.lightSleep)
+      out.printf("Light sleep: %s, %.0f%% of the time since boot\r\n",
+                 g_settings.timeMode == TimeMode::Gps ? "not in time mode gps" : "on",
+                 100.0 * c.lightSleepMs / (millis() ? millis() : 1));
   }
   out.printf("Test mode: %s\r\n", s_testMode ? "on" : "off");
   audio::printStatus(out);

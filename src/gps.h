@@ -32,5 +32,6 @@ struct Fix {
 };
 Fix fix();
 uint32_t ppsCount();
+bool powerSaving();  // GPS told to use its power save mode (set powersave, time mode not gps)
 
 }  // namespace gps

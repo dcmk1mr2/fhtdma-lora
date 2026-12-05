@@ -45,6 +45,9 @@ static void defaults() {
   g_settings.hopAdapt = true;
   g_settings.sf = LORA_SF;
   g_settings.powerSave = false;
+  g_settings.lightSleep = false;
+  g_settings.base70kHz = (uint32_t)(CH70_BASE_MHZ * 1000.0f + 0.5f);
+  g_settings.narrowBw = false;
   g_settings.hopBusyPct = 20;
   g_settings.posFixed = false;
   g_settings.posLatE7 = g_settings.posLonE7 = g_settings.posAltCm = 0;
@@ -139,6 +142,10 @@ void settingsLoad() {
   prefs.getBytes("block", g_settings.blockMask, sizeof(g_settings.blockMask));
   g_settings.sf = prefs.getUChar("sf", g_settings.sf);
   g_settings.powerSave = prefs.getBool("psave", g_settings.powerSave);
+  g_settings.lightSleep = prefs.getBool("lslp", g_settings.lightSleep);
+  g_settings.base70kHz = prefs.getULong("b70", g_settings.base70kHz);
+  if (g_settings.base70kHz < 420000 || g_settings.base70kHz > 448200) g_settings.base70kHz = (uint32_t)(CH70_BASE_MHZ * 1000.0f + 0.5f);
+  g_settings.narrowBw = prefs.getBool("nbw", false) && g_settings.sf == 5;
 #ifdef RADIO_SX1262
   if (g_settings.sf < 5 || g_settings.sf > 7) g_settings.sf = LORA_SF;
 #else
@@ -212,6 +219,9 @@ void settingsSave() {
   prefs.putBytes("block", g_settings.blockMask, sizeof(g_settings.blockMask));
   prefs.putUChar("sf", g_settings.sf);
   prefs.putBool("psave", g_settings.powerSave);
+  prefs.putBool("lslp", g_settings.lightSleep);
+  prefs.putULong("b70", g_settings.base70kHz);
+  prefs.putBool("nbw", g_settings.narrowBw);
   prefs.putUChar("hopbusy", g_settings.hopBusyPct);
   prefs.putBool("pfix", g_settings.posFixed);
   prefs.putULong("plat", (uint32_t)g_settings.posLatE7);
@@ -231,6 +241,9 @@ void recomputeNetTag() {
 }
 
 uint8_t netTag() { return s_netTag; }
+
+float loraBwKHz() { return g_settings.narrowBw ? 62.5f : LORA_BW_KHZ; }
+float ch70BaseMHz() { return g_settings.base70kHz / 1000.0f; }
 
 bool orthMode() { return g_settings.hopGroup[0] && g_settings.band != Band::Ham70; }
 
@@ -304,7 +317,7 @@ bool idFreqValid(uint32_t khz, Band b) {
 float idFreqMHz() {
   if (g_settings.idFreqKHz && idFreqValid(g_settings.idFreqKHz, g_settings.band)) return g_settings.idFreqKHz / 1000.0f;
   uint8_t ch = g_settings.channel;  // default: the fixed channel (914.9 MHz on 33cm, 433.7 MHz on 70cm)
-  if (g_settings.band == Band::Ham70) return CH70_BASE_MHZ + CH_STEP_MHZ * (ch % CH70_COUNT);
+  if (g_settings.band == Band::Ham70) return ch70BaseMHz() + CH_STEP_MHZ * (ch % CH70_COUNT);
   return CH_BASE_MHZ + CH_STEP_MHZ * ch;
 }
 

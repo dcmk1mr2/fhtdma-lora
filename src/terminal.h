@@ -14,4 +14,7 @@ void loop();
 void printAsync(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void printMessage(const char* call, uint8_t src, const char* text);
 
+// millis() of the last byte typed (0 = none since boot). Any task.
+uint32_t lastInputMs();
+
 }  // namespace terminal

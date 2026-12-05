@@ -39,7 +39,40 @@ void begin() {
   }
 }
 
+// GPS power save (u-blox UBX-CFG-RXM, lpMode 1 = power save, 0 = continuous)
+// while set powersave is on and the clock doesn't come from GPS: the receiver
+// then cycles its tracking engine and draws a fraction of the current, but PPS
+// and fixes can come less regularly. Needs the ESP32 TX pin wired to the GPS
+// RX. Not saved in the GPS, so it is sent again every 10 min in case the GPS
+// lost power.
+static void sendUbx(uint8_t cls, uint8_t id, const uint8_t* p, uint16_t len) {
+  uint8_t hdr[6] = {0xB5, 0x62, cls, id, (uint8_t)(len & 0xFF), (uint8_t)(len >> 8)};
+  uint8_t a = 0, b = 0;
+  for (int i = 2; i < 6; i++) { a += hdr[i]; b += a; }
+  for (uint16_t i = 0; i < len; i++) { a += p[i]; b += a; }
+  s_uart.write(hdr, sizeof(hdr));
+  s_uart.write(p, len);
+  s_uart.write(a);
+  s_uart.write(b);
+}
+
+static int8_t s_psmSent = -1;
+static uint32_t s_psmAtMs = 0;
+
+static void powerSaveLoop() {
+  if (g_settings.gpsTx < 0 || millis() < 5000) return;  // not wired, or GPS still starting
+  int8_t want = g_settings.powerSave && g_settings.timeMode != TimeMode::Gps;
+  if (want == s_psmSent && millis() - s_psmAtMs < 600000) return;
+  const uint8_t rxm[2] = {0x08, (uint8_t)want};  // reserved (8), lpMode
+  sendUbx(0x06, 0x11, rxm, sizeof(rxm));
+  s_psmSent = want;
+  s_psmAtMs = millis();
+}
+
+bool powerSaving() { return s_psmSent == 1; }
+
 void loop() {
+  powerSaveLoop();
   while (s_uart.available()) {
     s_gps.encode((char)s_uart.read());
     s_bytes++;
